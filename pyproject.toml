@@ -1,0 +1,28 @@
+[project]
+name = "qingji"
+version = "1.3.0"
+description = "轻记 · 事项提醒"
+
+[tool.flet]
+product = "轻记"
+org = "com.qingji.app"
+company = "轻记"
+copyright = "Copyright (C) 2026"
+
+[tool.flet.app]
+path = "src"
+
+# 应用内数据始终写在应用专属目录（FLET_APP_STORAGE_DATA），不需要权限也不会丢；
+# 下面这些权限是给「导出备份到手机存储」用的：
+#   INTERNET                —— Flet 运行时必需
+#   MANAGE_EXTERNAL_STORAGE —— Android 11+ 访问共享存储（备份写进 Download 目录）
+#   READ/WRITE_EXTERNAL_STORAGE —— Android 10 及以下的旧式存储权限
+#   READ_MEDIA_*            —— Android 13+ 的分媒体权限
+[tool.flet.android.permission]
+"android.permission.INTERNET" = true
+"android.permission.MANAGE_EXTERNAL_STORAGE" = true
+"android.permission.READ_EXTERNAL_STORAGE" = true
+"android.permission.WRITE_EXTERNAL_STORAGE" = true
+"android.permission.READ_MEDIA_IMAGES" = true
+"android.permission.READ_MEDIA_VIDEO" = true
+"android.permission.READ_MEDIA_AUDIO" = true

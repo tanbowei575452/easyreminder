@@ -1,0 +1,39 @@
+# ---------- 打包产物（体积大，不入库）----------
+build/
+dist/
+*.spec.bak
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ---------- PyInstaller 解压残留 ----------
+_MEI*/
+_MEI*.zip
+
+# ---------- Flet / 打包中间文件（整个 .build 都不入库）----------
+.build/
+.flet/
+
+# ---------- 用户数据（绝对不要上传）----------
+qingji_data.json
+.qingji_data/
+.qingji/
+*启动日志.txt
+*.tmp
+
+# ---------- 本地工具记忆 ----------
+.workbuddy/
+
+# ---------- 编辑器 / 系统 ----------
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
