@@ -4,7 +4,7 @@
 
 把要做的事轻轻放下 —— 不打卡焦虑，不堆任务清单。
 
-> **完整功能说明见 [功能介绍.md](功能介绍.md)**（v3.1，含 AI 接入的两种方案）。
+> **完整功能说明见 [功能介绍.docx](功能介绍.docx)**（v3.1，Word 版，含 AI 接入的两种方案）。
 
 ## 功能
 
@@ -79,7 +79,7 @@ pip install pyinstaller==6.22.3
 .venv\Scripts\python.exe tools\build_release.py
 ```
 
-会生成 `dist/轻记-便携版-v3.1.zip`（含插件、功能介绍、空数据目录）。
+会生成 `dist/轻记-便携版-v3.1.zip`（含插件，功能文档 `功能介绍.docx` 放在 zip 同级）+ `dist/功能介绍.docx`。
 
 ### 安卓 APK
 
@@ -104,8 +104,8 @@ src/killfeed.py         击杀提示
 plugins/                轻记 AI 插件目录（如 dsh_ai.py）
 dsh-plugin-qingji-ai/   DSH AI 网关插件（Node，零依赖）
 轻记.spec               PyInstaller 打包配置
-tools/                  版本资源、发布组装脚本
-功能介绍.md             完整功能文档
+tools/                  版本资源、发布组装、一键推送
+功能介绍.docx           完整功能文档（Word）
 ```
 
 ## 已知问题

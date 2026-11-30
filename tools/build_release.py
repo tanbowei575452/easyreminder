@@ -62,7 +62,7 @@ def write_docs():
         "        不会开第二个；右键托盘图标可退出，也可随时恢复网络。\n\n"
         "【卸载】便携版直接删除整个文件夹即可。\n"
         "        安装版请用「设置 → 应用」或安装目录的卸载程序。\n\n"
-        "完整功能请见同目录「功能介绍.md」。\n\n"
+        "完整功能请见同目录「功能介绍.docx」（Word 文档）。\n\n"
         f"打包时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}\n",
         encoding="utf-8-sig",
     )
@@ -96,13 +96,13 @@ def copy_extras():
         log(f"DSH 网关插件已复制：{dst_bundle}")
 
     # 3) 完整功能介绍：单独放在压缩包外面（和 zip 同级），方便不接压就能看
-    doc = ROOT / "功能介绍.md"
+    doc = ROOT / "功能介绍.docx"
     if doc.exists():
-        stale = APP_DIR / "功能介绍.md"
+        stale = APP_DIR / "功能介绍.docx"
         if stale.exists():
             stale.unlink()
-        shutil.copy2(doc, DIST / "功能介绍.md")
-        log("功能介绍已放到 zip 同级（不进压缩包）")
+        shutil.copy2(doc, DIST / "功能介绍.docx")
+        log("功能介绍(docx) 已放到 zip 同级（不进压缩包）")
 
 
 def zip_dir(src, out, top_dir=None, exclude=()):
