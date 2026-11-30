@@ -1,4 +1,4 @@
-﻿# ---------- 打包产物（体积大，不入库）----------
+# ---------- 打包产物（体积大，不入库）----------
 build/
 dist/
 *.spec.bak
@@ -45,7 +45,7 @@ Thumbs.db
 desktop.ini
 
 # ---------- 杂项：flet 运行残留 / pip 解包 / 安装包中间产物 ----------
-pip-unpack-*/
+pip-*/
 build_installer/
 .shots/
 
@@ -54,9 +54,7 @@ build_installer/
 *.log
 nul
 src/main_backup_*.py
+/tmp*/
 
 # ---------- Node 依赖（DSH 插件用，不入库）----------
 node_modules/
-
-/tmp*/
-
