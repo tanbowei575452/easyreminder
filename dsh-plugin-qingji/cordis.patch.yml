@@ -1,0 +1,17 @@
+# dsh-plugin-qingji —— 把轻记数据桥接挂载进 DSH
+#
+# 通过 dsh.bundle.patch 声明，`dsh plugin add` 会自动挂载。
+# 本体是一个 stdio MCP server（lib/index.js），由 DSH 的 MCP 客户端拉起。
+#
+# 数据文件默认 D:\轻记\.qingji_data\qingji_data.json
+# 可用环境变量 QINGJI_DATA_FILE 覆盖成任意路径（便于便携版/自测）。
+- insert:
+    - id: mcp-qingji
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: qingji
+        transport: stdio
+        command: 'D:\Program Files\node.exe'
+        args:
+          - 'C:\Users\SCEACE\Easyreminder\dsh-plugin-qingji\lib\index.js'
+        toolCallTimeoutMs: 30000

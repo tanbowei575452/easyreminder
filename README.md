@@ -26,12 +26,27 @@
 
 ## 运行
 
+**必须使用项目自带的虚拟环境**（系统 Python 里可能装着 flet 1.x，与本项目不兼容）：
+
 ```bash
-pip install flet==0.24.1
-python src/main.py
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install flet==0.24.1 debugpy
+.venv\Scripts\python.exe src/main.py
 ```
 
 数据保存在 `~/.qingji/qingji_data.json`（桌面）或应用私有目录（安卓），首次运行自动创建。
+
+### 在编辑器中调试
+
+项目已带 `.vscode/launch.json`，用 VS Code 打开文件夹即可：
+
+1. `Ctrl+Shift+P` → **Python: Select Interpreter** → 选 `.venv\Scripts\python.exe`
+2. 按 `F5`，选择「**轻记：调试运行（flet）**」
+3. 在 `src/main.py` 里点行号设断点
+
+也可以 `Ctrl+Shift+B` 用任务运行，或从终端直接跑 `.venv\Scripts\python.exe src/main.py`。
+
+> 若 VS Code 找不到解释器，用 `Ctrl+Shift+P` → Reload Window 重启窗口让它重新扫描 `.venv`。
 
 ## 打包
 

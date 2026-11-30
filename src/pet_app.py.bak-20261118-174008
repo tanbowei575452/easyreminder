@@ -1,0 +1,937 @@
+# -*- coding: utf-8 -*-
+"""轻记桌宠 · 独立小应用（tkinter + Pillow 渲染）
+
+比第一版精致的地方：整只宠物是一张用 Pillow 画的图（圆角、阴影、抗锯齿），
+背景用色键抠掉，贴在桌面上没有方框。
+
+- 拖动：按住任意处拖，松手记住位置
+- 单击：弹出「今日待办」卡片
+- 双击：打开轻记主界面
+- 右键：菜单（今日 / 打开轻记 / 换一只 / 置顶 / 退出）
+- 滚轮：换一只
+- 空闲 10 分钟打盹
+
+运行：pythonw src\\pet_app.py
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import tkinter as tk
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageTk
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+ASSETS = ROOT / "assets" / "mascot"
+
+MASCOTS = ["normal", "happy", "heart", "box", "sleep", "run",
+           "pat", "sad", "angry", "cry"]
+LABELS = {"normal": "平常", "happy": "开心", "heart": "比心", "box": "探头",
+          "sleep": "打盹", "run": "冲冲", "pat": "拍拍", "sad": "委屈",
+          "angry": "生气", "cry": "哭哭"}
+
+KEY = (255, 0, 255)          # 色键（洋红）：这个颜色的像素会被系统抠成透明
+S = 2                        # 2 倍超采样
+W, H = 132, 152              # 窗口尺寸（只包住吉祥物）
+CARD_PAD = 6
+
+FONT_CANDIDATES = [
+    r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\msyh.ttc",
+    r"C:\Windows\Fonts\msyh.ttf", r"C:\Windows\Fonts\simhei.ttf",
+]
+
+
+def _font(size):
+    from PIL import ImageFont
+    for p in FONT_CANDIDATES:
+        try:
+            if os.path.exists(p):
+                return ImageFont.truetype(p, size)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
+def data_file():
+    """找到主程序当前正在用的数据文件。
+
+    主程序是「便携优先」（程序目录 .qingji_data），老版本在 ~/.qingji。
+    两个都在时取修改时间最新的那个——主程序往哪写，桌宠就跟着读哪份，
+    避免桌宠拿着旧文件做任务联动，永远看不到刚完成的事项。
+    """
+    name = "qingji_data.json"
+    candidates = []
+    for env in ("FLET_APP_STORAGE_DATA", "FLET_APP_STORAGE_CACHE"):
+        v = os.environ.get(env)
+        if v:
+            candidates.append(Path(v) / name)
+    candidates.append(ROOT / ".qingji_data" / name)
+    try:
+        candidates.append(Path.home() / ".qingji" / name)
+    except Exception:
+        pass
+    try:
+        candidates.append(Path(os.path.abspath(".")) / ".qingji_data" / name)
+    except Exception:
+        pass
+    best, best_mt = None, -1.0
+    for p in candidates:
+        try:
+            if p.exists():
+                mt = p.stat().st_mtime
+                if mt > best_mt:
+                    best, best_mt = p, mt
+        except Exception:
+            continue
+    return best if best is not None else (ROOT / ".qingji_data" / name)
+
+
+def load_items():
+    try:
+        d = json.load(open(data_file(), encoding="utf-8"))
+        items = [x for x in d.get("items", []) if not x.get("done")]
+        items.sort(key=lambda x: (not x.get("pinned", False),
+                                  -int(x.get("createdAt", 0) or 0)))
+        return items, len(d.get("items", [])), d
+    except Exception:
+        return [], 0, {}
+
+
+def state_path():
+    return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "轻记桌宠.json"
+
+
+def load_state():
+    try:
+        return json.loads(state_path().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_state(st):
+    try:
+        state_path().write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+# 新增字段的默认值：老状态文件缺这些键时用这里补齐，不改 load/save 结构
+PET_DEFAULTS = {
+    "mascot": "heart",
+    "topmost": True,
+    "x": None,          # None 表示交给启动时的屏幕计算
+    "y": None,
+    "ai_key": "",
+    "ai_enabled": True,   # AI 总开关，可一键关闭
+    "love": 0,            # 亲密度：摸头/完成事项时累积
+    "sleeping": False,    # 打盹状态是否持久化
+    "mood": "normal",     # 情绪：跟随亲密度/打盹变化，重启后保留
+    "hidden": False,      # 显示/隐藏桌宠
+    "clickthrough": False,  # 鼠标穿透：鼠标直接穿过桌宠
+    "alpha": 100,         # 透明度 30-100
+    "scale": 100,         # 形象缩放 60-160（百分比）
+    "task_link": True,    # 任务联动气泡总开关
+    "idle_motion": True,  # 待机小动作总开关
+    "custom_mascot": "",  # 用户自定义形象图片路径（空=用内置素材）
+}
+
+
+def sget(st, key):
+    """安全读取状态键，缺省时返回默认值（不改 st，读取方自行 .setdefault）。"""
+    v = st.get(key, PET_DEFAULTS.get(key))
+    return PET_DEFAULTS.get(key) if v is None and key in ("x", "y") else v
+
+
+MENU_W = 158
+ROW_H = 30
+SEP_H = 9
+MPAD = 6
+
+
+DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
+
+
+def _today_brief(limit=5):
+    items, total, raw = load_items()
+    titles = [str(x.get("title", ""))[:12] for x in items[:limit]]
+    done = total - len(items)
+    head = f"总共 {total} 件，已完成 {done} 件，还剩 {len(items)} 件未完成。"
+    if titles:
+        head += "未完成的：" + "、".join(titles) + "。"
+    return head
+
+
+def ask_deepseek(key, question, model="deepseek-chat", history=None):
+    """调 DeepSeek 官方接口；返回 (回答, 错误)。
+    API Key 只放在本地请求头里，绝不会写进消息内容上传。"""
+    import urllib.request
+    import urllib.error
+    messages = [
+        {"role": "system",
+         "content": "你是「轻记」桌面上的小宠物，名字叫小轻。"
+                    "说话短、口语、温柔，最多三句，不用 Markdown。"
+                    "用户问待办相关时，参考下面这份今天的清单："
+                    + _today_brief(limit=5)},   # 清单最多带 5 条，控制 payload
+    ]
+    # 上下文最多最近 6 轮（12 条），防止任务极多时请求过大
+    if history:
+        messages.extend(list(history)[-12:])
+    else:
+        messages.append({"role": "user", "content": question})
+    payload = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0.7,
+        "max_tokens": 260,
+        "stream": False,
+    }
+    req = urllib.request.Request(
+        DEEPSEEK_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {key}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        msg = data["choices"][0]["message"]["content"].strip()
+        return msg, None
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read().decode("utf-8", "ignore")
+        except Exception:
+            body = ""
+        if e.code == 401:
+            return None, "API Key 不对，右键 → 设置 API Key 改一下"
+        if e.code == 402:
+            return None, "DeepSeek 账户余额不够啦"
+        if e.code == 429:
+            return None, "问得太快，等一下下"
+        return None, f"接口返回 {e.code}：{body[:80]}"
+    except Exception as e:
+        return None, f"连不上：{str(e)[:60]}"
+
+
+def render_menu(rows, hover=-1, accent=(238, 147, 177)):
+    """画一张圆角白卡菜单；hover 指到哪一行就高亮哪行。"""
+    h = MPAD * 2
+    for r in rows:
+        h += SEP_H if r[0] == "sep" else ROW_H
+
+    W2, H2 = MENU_W * 2, h * 2
+    img = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
+    shadow = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    sd.rounded_rectangle([8, 12, W2 - 4, H2 - 2], radius=26, fill=(40, 70, 60, 80))
+    img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(9)))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([2, 2, W2 - 6, H2 - 8], radius=24, fill=(255, 255, 255, 255))
+
+    f = _font(10 * 2)
+    y = MPAD * 2
+    for i, r in enumerate(rows):
+        if r[0] == "sep":
+            d.line([(MPAD * 2 + 8, y + SEP_H), (W2 - MPAD * 2 - 10, y + SEP_H)],
+                   fill=(238, 243, 240, 255), width=2)
+            y += SEP_H * 2
+            continue
+        if i == hover:
+            d.rounded_rectangle([MPAD * 2, y + 2, W2 - MPAD * 2 - 6, y + ROW_H * 2 - 4],
+                                radius=14, fill=(*accent, 30))
+        color = (38, 51, 45, 255) if r[0] != "danger" else (216, 99, 107, 255)
+        d.text((MPAD * 2 + 12, y + ROW_H), r[1], font=f, fill=color, anchor="lm")
+        y += ROW_H * 2
+
+    img = img.resize((MENU_W, h), Image.LANCZOS)
+    r_, g_, b_, a_ = img.split()
+    a_ = a_.point(lambda v: 255 if v >= 150 else 0)
+    img = Image.merge("RGBA", (r_, g_, b_, a_))
+    flat = Image.new("RGB", (MENU_W, h), KEY)
+    flat.paste(img, (0, 0), img)
+    return flat
+
+
+def render_pet(mascot, done=0, total=0, accent=(238, 147, 177), hint=""):
+    """只画吉祥物本体：透明的地方留成色键，窗口就是一只宠物。"""
+    canvas = Image.new("RGBA", (W * 3, H * 3), (0, 0, 0, 0))
+    mpath = ASSETS / f"{mascot}.png"
+    try:
+        m = Image.open(mpath).convert("RGBA")
+        target_h = (H - 10) * 3
+        k = target_h / float(m.height)
+        m = m.resize((max(1, int(m.width * k)), target_h), Image.LANCZOS)
+        canvas.alpha_composite(m, ((canvas.width - m.width) // 2,
+                                   canvas.height - m.height))
+    except Exception as e:
+        print("画吉祥物失败:", e)
+
+    canvas = canvas.resize((W, H), Image.LANCZOS)
+    # 缩到最终尺寸后再做 alpha 硬边，否则边缘会和洋红色键混出粉边
+    r, g, b, a = canvas.split()
+    a = a.point(lambda v: 255 if v >= 150 else 0)
+    canvas = Image.merge("RGBA", (r, g, b, a))
+    flat = Image.new("RGB", (W, H), KEY)
+    flat.paste(canvas, (0, 0), canvas)
+    return flat
+
+
+def _screens():
+    """枚举所有显示器的工作区（多屏时只看主屏会把它锁在左边）。"""
+    rects = []
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+        u = ctypes.windll.user32
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", wt.LONG), ("top", wt.LONG),
+                        ("right", wt.LONG), ("bottom", wt.LONG)]
+
+        cb = ctypes.WINFUNCTYPE(ctypes.c_int, wt.HMONITOR, wt.HDC,
+                                ctypes.POINTER(RECT), wt.LPARAM)
+
+        def each(hmon, hdc, lprc, data):
+            r = lprc.contents
+            rects.append((r.left, r.top, r.right, r.bottom))
+            return 1
+
+        u.EnumDisplayMonitors(0, 0, cb(each), 0)
+    except Exception:
+        pass
+    return rects
+
+
+def clamp_to_screens(x, y, w, h):
+    """多显示器边界：保证桌宠至少有一半留在某块屏幕内，跨屏摆放照常。
+
+    - 只要在某块屏幕上露出的宽和高都超过窗口的一半，就保持原位（可自由跨屏）；
+    - 否则拉到「露出最多」的那块屏幕里，避免拖出屏幕后找不回来。
+    """
+    rects = _screens()
+    if not rects:
+        sw, sh = 1920, 1080
+        return max(0, min(x, sw - w)), max(0, min(y, sh - h))
+    min_w = max(24, w // 2)
+    min_h = max(24, h // 2)
+    for (l, t, r, b) in rects:
+        vis_w = min(x + w, r) - max(x, l)
+        vis_h = min(y + h, b) - max(y, t)
+        if vis_w >= min_w and vis_h >= min_h:
+            return x, y
+    # 没一块屏幕露够 → 选露出面积最大的那块；都为 0 时选离窗口最近的那块
+    best, area, near = rects[0], -1, None
+    cx, cy = x + w / 2, y + h / 2
+    for rect in rects:
+        l, t, r, b = rect
+        vis_w = max(0, min(x + w, r) - max(x, l))
+        vis_h = max(0, min(y + h, b) - max(y, t))
+        a = vis_w * vis_h
+        dx = max(l - cx, 0, cx - r)
+        dy = max(t - cy, 0, cy - b)
+        dist = dx * dx + dy * dy
+        if a > area or (a == area and (near is None or dist < near)):
+            best, area, near = rect, a, dist
+    l, t, r, b = best
+    return max(l, min(x, r - w)), max(t, min(y, b - h))
+
+
+LOCK_PATH = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "轻记桌宠.lock"
+
+
+def _pid_alive(pid):
+    try:
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+        if h:
+            ctypes.windll.kernel32.CloseHandle(h)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def already_running():
+    try:
+        info = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+        pid = int(info.get("pid", 0))
+        if pid and pid != os.getpid() and _pid_alive(pid):
+            return True
+    except Exception:
+        pass
+    try:
+        LOCK_PATH.write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
+    except Exception:
+        pass
+    return False
+
+
+def release_lock():
+    try:
+        info = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+        if int(info.get("pid", 0)) == os.getpid():
+            LOCK_PATH.unlink()
+    except Exception:
+        pass
+
+
+def main():
+    try:
+        import ctypes
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+    # 只允许一只桌宠
+    if already_running():
+        return
+
+    st = load_state()
+    # 给老状态文件补齐新字段（整 dict 读写，安全）
+    for _k, _v in PET_DEFAULTS.items():
+        st.setdefault(_k, _v)
+    mascot_name = st.get("mascot", "heart")
+    if mascot_name not in MASCOTS:
+        mascot_name = "heart"
+        st["mascot"] = mascot_name
+    topmost = bool(st.get("topmost", True))
+    ai_enabled = bool(st.get("ai_enabled", True))
+    sleeping_restore = bool(st.get("sleeping", False))
+
+    root = tk.Tk()
+    root.overrideredirect(True)
+    root.attributes("-topmost", topmost)
+    root.attributes("-transparentcolor", "#ff00ff")
+    root.configure(bg="#ff00ff")
+
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+
+    def _to_int(v, default):
+        # 状态文件里的坐标可能被写坏（字符串/None/损坏），绝不能让它崩掉启动
+        try:
+            return int(v)
+        except (TypeError, ValueError, OverflowError):
+            return default
+
+    x, y = clamp_to_screens(_to_int(st.get("x"), sw - W - 40),
+                            _to_int(st.get("y"), sh - H - 90), W, H)
+    root.geometry(f"{W}x{H}+{x}+{y}")
+
+    canvas = tk.Canvas(root, width=W, height=H, bg="#ff00ff",
+                       highlightthickness=0, bd=0)
+    canvas.pack(fill="both", expand=True)
+
+    holder = {"img": None}
+    items, total, raw = load_items()
+    done = len(raw.get("items", [])) - len(items)
+
+    def themes_accent():
+        # 跟主程序主题色对齐（theme 里取 primary）
+        t = str(raw.get("theme", "sakura"))
+        return {"mint": (63, 201, 160), "sky": (79, 155, 240),
+                "sakura": (238, 147, 177), "sunset": (239, 162, 92),
+                "lavender": (169, 139, 232), "forest": (95, 201, 141)}.get(
+            t, (238, 147, 177))
+
+    accent = themes_accent()
+
+    # ---------------- 短气泡提示（自动换行 / 自适应 / 超时消失） ----------------
+    bubble = {"win": None, "job": None}
+
+    def close_bubble():
+        if bubble["job"] is not None:
+            try:
+                root.after_cancel(bubble["job"])
+            except Exception:
+                pass
+            bubble["job"] = None
+        if bubble["win"] is not None:
+            try:
+                bubble["win"].destroy()
+            except Exception:
+                pass
+            bubble["win"] = None
+
+    def show_bubble(text):
+        """在宠物头顶冒一句短话；长文本自动折行，8 秒后自己收掉。"""
+        text = str(text or "").strip()
+        if not text:
+            return
+        close_bubble()
+        win = tk.Toplevel(root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#FFFFFF", highlightthickness=0)
+        lab = tk.Label(win, text=text, font=("Microsoft YaHei UI", 9),
+                       fg="#2B3A33", bg="#FFFFFF", wraplength=190,
+                       justify="left", padx=10, pady=7)
+        lab.pack()
+        try:
+            win.update_idletasks()
+            bw, bh = win.winfo_width(), win.winfo_height()
+            px = max(8, min(root.winfo_x() + (W - bw) // 2,
+                            root.winfo_screenwidth() - bw - 8))
+            py = root.winfo_y() - bh - 6
+            if py < 8:
+                py = root.winfo_y() + H + 6
+            win.geometry(f"+{px}+{py}")
+        except Exception:
+            win.geometry(f"+{max(8, root.winfo_x())}+{max(8, root.winfo_y() - 60)}")
+        bubble["win"] = win
+        bubble["job"] = root.after(8000, close_bubble)
+
+    # 打盹状态也要跨重启保留：上次退出时在打盹，这次进来还是打盹
+    idle = {"last": time.time(), "sleep": sleeping_restore}
+
+    def wake():
+        idle["last"] = time.time()
+        if idle["sleep"]:
+            idle["sleep"] = False
+            st["sleeping"] = False
+            st["mood"] = "normal"
+            save_state(st)
+            redraw(LABELS.get(mascot_name, ""), fade=False)
+            close_bubble()
+
+    def redraw(hint="", fade=True):
+        nonlocal items, total, done, accent
+        items, total, raw = load_items()
+        done = len(raw.get("items", [])) - len(items)
+        accent = themes_accent()
+        img = render_pet(mascot_name, done, total, accent, hint)
+        old = holder.get("pil")
+        if fade and old is not None and old.size == img.size:
+            # 表情淡入淡出：5 帧交叉溶解，不用 animate 之类的控件属性
+            holder["pil"] = img.copy()
+
+            def step(i):
+                mix = Image.blend(old.convert("RGB"), img.convert("RGB"),
+                                  min(1.0, i / 5.0))
+                ph = ImageTk.PhotoImage(mix)
+                holder["img"] = ph
+                canvas.delete("all")
+                canvas.create_image(0, 0, anchor="nw", image=ph)
+                if i < 5:
+                    root.after(24, lambda: step(i + 1))
+
+            step(1)
+        else:
+            holder["pil"] = img.copy()
+            ph = ImageTk.PhotoImage(img)
+            holder["img"] = ph
+            canvas.delete("all")
+            canvas.create_image(0, 0, anchor="nw", image=ph)
+        if hint:
+            show_bubble(hint)
+
+    redraw("打个盹…" if sleeping_restore else LABELS.get(mascot_name, ""),
+           fade=False)
+
+    # ---------------- 今日卡片 ----------------
+    card = {"win": None}
+
+    def close_card(_e=None):
+        if card["win"] is not None:
+            try:
+                card["win"].destroy()
+            except Exception:
+                pass
+            card["win"] = None
+
+    def show_card():
+        if card["win"] is not None:
+            close_card()
+            return
+        items, total, raw = load_items()
+        done = len(raw.get("items", [])) - len(items)
+        win = tk.Toplevel(root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#FFFFFF", highlightthickness=0)
+
+        w = 236
+        h = 54 + 30 * max(1, min(5, len(items)))
+        px = max(8, min(root.winfo_x() - (w - W) // 2, sw - w - 8))
+        py = max(8, root.winfo_y() - h - 6)
+        win.geometry(f"{w}x{h}+{px}+{py}")
+
+        wrap = tk.Frame(win, bg="#FFFFFF")
+        wrap.pack(fill="both", expand=True, padx=1, pady=1)
+
+        head = tk.Frame(wrap, bg="#FFFFFF")
+        head.pack(fill="x", padx=14, pady=(12, 4))
+        tk.Label(head, text="今天", font=("Microsoft YaHei UI", 10, "bold"),
+                 fg="#26332D", bg="#FFFFFF").pack(side="left")
+        tk.Label(head, text=f"{done}/{total}", font=("Microsoft YaHei UI", 9),
+                 fg="#A6B4AE", bg="#FFFFFF").pack(side="right")
+
+        body = tk.Frame(wrap, bg="#FFFFFF")
+        body.pack(fill="both", expand=True, padx=14)
+        if not items:
+            tk.Label(body, text="今天没有待办啦", font=("Microsoft YaHei UI", 9),
+                     fg="#A6B4AE", bg="#FFFFFF").pack(anchor="w", pady=8)
+        for it in items[:5]:
+            row = tk.Frame(body, bg="#FFFFFF")
+            row.pack(fill="x", pady=2)
+            tk.Label(row, text="●", font=("Segoe UI", 7), fg=accent and (
+                "#%02X%02X%02X" % accent), bg="#FFFFFF").pack(side="left")
+            tk.Label(row, text=str(it.get("title", ""))[:15],
+                     font=("Microsoft YaHei UI", 9), fg="#26332D",
+                     bg="#FFFFFF", anchor="w").pack(side="left", padx=7)
+
+        tk.Button(wrap, text="打开轻记 ›", font=("Microsoft YaHei UI", 9),
+                  bg="#F3FBF6", fg="#2F8F76", relief="flat", bd=0,
+                  activebackground="#E7F8F2", cursor="hand2",
+                  command=lambda: (close_card(), open_main())).pack(
+            fill="x", padx=12, pady=(4, 10))
+        card["win"] = win
+
+    # ---------------- 问问小轻（DeepSeek） ----------------
+    chat = {"win": None}
+
+    def ask_key():
+        from tkinter import simpledialog
+        k = simpledialog.askstring(
+            "DeepSeek API Key", "粘贴你的 DeepSeek API Key（sk- 开头）：",
+            parent=root, show="*")
+        if k:
+            st["ai_key"] = k.strip()
+            save_state(st)
+            redraw("记住钥匙了")
+
+    def chat_show():
+        if chat["win"] is not None:
+            try:
+                chat["win"].focus_force()
+            except Exception:
+                pass
+            return
+        win = tk.Toplevel(root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#FFFFFF")
+        w, h = 300, 320
+        px = max(8, min(root.winfo_x() - (w - W) // 2, sw - w - 8))
+        py = max(8, root.winfo_y() - h - 6)
+        win.geometry(f"{w}x{h}+{px}+{py}")
+
+        head = tk.Frame(win, bg="#FFFFFF")
+        head.pack(fill="x", padx=12, pady=(10, 4))
+        tk.Label(head, text="问问小轻", font=("Microsoft YaHei UI", 10, "bold"),
+                 fg="#26332D", bg="#FFFFFF").pack(side="left")
+        tk.Label(head, text="DeepSeek", font=("Microsoft YaHei UI", 8),
+                 fg="#A6B4AE", bg="#FFFFFF").pack(side="right")
+
+        box = tk.Text(win, height=6, wrap="word", bd=0, bg="#F8FBF9",
+                      fg="#26332D", font=("Microsoft YaHei UI", 9),
+                      padx=8, pady=6, highlightthickness=1,
+                      highlightbackground="#E8EFEB")
+        box.pack(fill="both", expand=True, padx=12)
+        welcome = ("有什么想问的？点下面的示例，或自己输入。\n"
+                   f"亲密度 ♥{int(st.get('love', 0) or 0)}\n")
+        if not st.get("ai_enabled", True):
+            welcome = "AI 功能已关闭。右键桌宠 → 开启 AI 问答 可重新打开。\n"
+        box.insert("end", welcome)
+        box.configure(state="disabled")
+
+        # 示例提示词模板（点一下直接填进输入框）
+        prompts = [
+            ("我今天还剩什么？", "我今天还剩哪些事没做？"),
+            ("帮我排个优先级", "帮我把今天的事按优先级排一下"),
+            ("鼓励我一下", "我今天有点累，鼓励我一下"),
+        ]
+
+        # 示例提示词行（wrap 成两行，避免撑宽窗口）
+        pg = tk.Frame(win, bg="#FFFFFF")
+        pg.pack(fill="x", padx=12, pady=(4, 0))
+        for i, (shown, full) in enumerate(prompts):
+            b = tk.Button(pg, text=shown, font=("Microsoft YaHei UI", 8),
+                          bg="#F3FBF6", fg="#2F8F76", relief="flat", bd=0,
+                          cursor="hand2", wraplength=84, justify="left",
+                          command=lambda _q=full: (entry.delete(0, "end"),
+                                                   entry.insert(0, _q)))
+            b.grid(row=i // 2, column=i % 2, padx=(0, 6), pady=(0, 5), sticky="w")
+
+        row = tk.Frame(win, bg="#FFFFFF")
+        row.pack(fill="x", padx=12, pady=(4, 8))
+        entry = tk.Entry(row, font=("Microsoft YaHei UI", 9), bd=0,
+                         bg="#F2F6F4", highlightthickness=1,
+                         highlightbackground="#E8EFEB")
+        entry.pack(side="left", fill="x", expand=True, ipady=4)
+
+        def say(text, replace_last=False):
+            box.configure(state="normal")
+            if replace_last:
+                # 把上一行"小轻：…"占位替换掉，避免回答堆在省略号下面
+                box.delete("end-2l", "end-1c")
+            box.insert("end", "\n" + text + "\n")
+            box.see("end")
+            box.configure(state="disabled")
+
+        def send(_e=None):
+            q = entry.get().strip()[:500]   # 限制单次输入长度，防止 payload 过大
+            if not q:
+                return
+            if not st.get("ai_enabled", True):
+                say("AI 功能现在是关着的，右键桌宠 → 开启 AI 问答 就能用啦")
+                return
+            key = st.get("ai_key") or ""
+            if not key:
+                say("还没有 API Key，右键桌宠 → 设置 API Key")
+                ask_key()
+                return
+            entry.delete(0, "end")
+            say("我：" + q)
+            say("小轻：…")
+            # 上下文只带最近 6 轮，避免任务多时请求越来越大
+            history = chat.setdefault("history", [])
+            history.append({"role": "user", "content": q})
+            del history[:-12]   # 6 轮 = 12 条
+
+            def work():
+                ans, err = ask_deepseek(key, q, history=list(history))
+                if ans:
+                    history.append({"role": "assistant", "content": ans})
+                    del history[:-12]
+                root.after(0, lambda: say("小轻：" + (ans if ans else str(err)),
+                                          replace_last=True))
+
+            import threading
+            threading.Thread(target=work, daemon=True).start()
+
+        entry.bind("<Return>", send)
+        tk.Button(row, text="问", font=("Microsoft YaHei UI", 9), bg="#F3FBF6",
+                  fg="#2F8F76", relief="flat", bd=0, padx=10, cursor="hand2",
+                  command=send).pack(side="left", padx=(6, 0))
+        win.bind("<Escape>", lambda e: (win.destroy(), chat.update(win=None)))
+        chat["win"] = win
+        entry.focus_set()
+
+    def open_main():
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            hwnd = u.FindWindowW(None, "轻记")
+            if hwnd:
+                u.ShowWindow(hwnd, 9)
+                u.SetForegroundWindow(hwnd)
+                return
+        except Exception:
+            pass
+        try:
+            pyw = Path(sys.executable).with_name("pythonw.exe")
+            runner = str(pyw if pyw.exists() else Path(sys.executable))
+            subprocess.Popen([runner, str(HERE / "main.py")], cwd=str(ROOT),
+                             close_fds=True,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception as e:
+            print("打开主界面失败:", e)
+
+    # ---------------- 交互 ----------------
+    drag = {"down": (0, 0), "win": (0, 0), "moved": False}
+
+    def on_press(e):
+        wake()
+        drag["down"] = (e.x_root, e.y_root)
+        drag["win"] = (root.winfo_x(), root.winfo_y())
+        drag["moved"] = False
+
+    def on_move(e):
+        dx = e.x_root - drag["down"][0]
+        dy = e.y_root - drag["down"][1]
+        if abs(dx) > 4 or abs(dy) > 4:
+            drag["moved"] = True
+        # 多显示器边界：拖到屏幕外时拉回，保证桌宠始终可见可拖回
+        nx, ny = clamp_to_screens(drag["win"][0] + dx, drag["win"][1] + dy, W, H)
+        root.geometry(f"+{nx}+{ny}")
+
+    def on_release(e):
+        if drag["moved"]:
+            gx, gy = clamp_to_screens(root.winfo_x(), root.winfo_y(), W, H)
+            root.geometry(f"+{gx}+{gy}")
+            st["x"], st["y"] = gx, gy
+            save_state(st)
+        else:
+            # 摸摸头：亲密度 +1（持久化），偶尔给个反馈
+            try:
+                st["love"] = int(st.get("love", 0) or 0) + 1
+                if st["love"] % 10 == 0:
+                    st["mood"] = "happy"
+                    redraw(f"好开心呀 ♥ 亲密度 {st['love']}")
+                save_state(st)
+            except Exception:
+                pass
+            show_card()
+
+    def on_double(e):
+        close_card()
+        open_main()
+
+    def cycle(_e=None):
+        nonlocal mascot_name
+        i = MASCOTS.index(mascot_name) if mascot_name in MASCOTS else -1
+        mascot_name = MASCOTS[(i + 1) % len(MASCOTS)]
+        st["mascot"] = mascot_name
+        save_state(st)
+        redraw(LABELS.get(mascot_name, ""))
+
+    def toggle_top():
+        nonlocal topmost
+        topmost = not topmost
+        root.attributes("-topmost", topmost)
+        st["topmost"] = topmost
+        save_state(st)
+
+    def toggle_ai():
+        nonlocal ai_enabled
+        ai_enabled = not ai_enabled
+        st["ai_enabled"] = ai_enabled
+        save_state(st)
+        # 更新菜单里的开关文案（rows 在下面定义，调用时已存在）
+        try:
+            for _i, _r in enumerate(rows):
+                if "AI 问答" in str(_r[1]):
+                    rows[_i] = ("item", "关闭 AI 问答" if ai_enabled else "开启 AI 问答", toggle_ai)
+                    break
+        except Exception:
+            pass
+        redraw("AI 已开启" if ai_enabled else "AI 已关闭")
+
+    def quit_app():
+        close_bubble()
+        save_state(st)
+        release_lock()
+        root.destroy()
+
+    rows = [
+        ("item", "今日待办", show_card),
+        ("item", "打开轻记", open_main),
+        ("item", "问问小轻", chat_show),
+        ("item", "设置 API Key", ask_key),
+        ("item", "开启 AI 问答" if not ai_enabled else "关闭 AI 问答", toggle_ai),
+        ("sep", "", None),
+        ("item", "换一只", cycle),
+        ("item", "置顶开关", toggle_top),
+        ("sep", "", None),
+        ("danger", "退出桌宠", quit_app),
+    ]
+
+    menu_win = {"win": None}
+
+    def menu_close(_e=None):
+        if menu_win["win"] is not None:
+            try:
+                menu_win["win"].destroy()
+            except Exception:
+                pass
+            menu_win["win"] = None
+
+    def menu_show(mx, my):
+        menu_close()
+        hover = {"i": -1}
+        heights = [SEP_H if r[0] == "sep" else ROW_H for r in rows]
+        total = MPAD * 2 + sum(heights)
+
+        win = tk.Toplevel(root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.attributes("-transparentcolor", "#ff00ff")
+        win.configure(bg="#ff00ff")
+        mx = min(mx, root.winfo_screenwidth() - MENU_W - 8)
+        my = min(my, root.winfo_screenheight() - total - 8)
+        win.geometry(f"{MENU_W}x{total}+{max(0, mx)}+{max(0, my)}")
+        cv = tk.Canvas(win, width=MENU_W, height=total, bg="#ff00ff",
+                       highlightthickness=0, bd=0)
+        cv.pack()
+
+        holder = {"img": None}
+
+        def redraw():
+            ph = ImageTk.PhotoImage(render_menu(rows, hover["i"], accent))
+            holder["img"] = ph
+            cv.delete("all")
+            cv.create_image(0, 0, anchor="nw", image=ph)
+
+        def row_at(y):
+            yy = MPAD
+            for i, h in enumerate(heights):
+                if yy <= y < yy + h:
+                    return i
+                yy += h
+            return -1
+
+        def on_motion(e):
+            i = row_at(e.y)
+            if rows[i][0] == "sep" if i >= 0 else False:
+                i = -1
+            if i != hover["i"]:
+                hover["i"] = i
+                redraw()
+
+        def on_click(e):
+            i = row_at(e.y)
+            if i < 0:
+                return
+            kind, _label, fn = rows[i]
+            if kind == "sep" or fn is None:
+                return
+            menu_close()
+            try:
+                fn()
+            except Exception as ex:
+                print("菜单动作失败:", ex)
+
+        cv.bind("<Motion>", on_motion)
+        cv.bind("<Leave>", lambda e: (hover.update(i=-1), redraw()))
+        cv.bind("<ButtonRelease-1>", on_click)
+        win.bind("<Escape>", lambda e: menu_close())
+        win.bind("<FocusOut>", lambda e: menu_close())
+        redraw()
+        try:
+            win.focus_force()
+        except Exception:
+            pass
+        menu_win["win"] = win
+
+    def on_right(e):
+        menu_show(e.x_root, e.y_root)
+
+    for w in (canvas, root):
+        w.bind("<ButtonPress-1>", on_press)
+        w.bind("<B1-Motion>", on_move)
+        w.bind("<ButtonRelease-1>", on_release)
+        w.bind("<Double-Button-1>", on_double)
+        w.bind("<ButtonPress-3>", on_right)
+        w.bind("<MouseWheel>", lambda e: cycle())
+
+    # ---------------- 空闲打盹（状态持久化） ----------------
+    def tick():
+        try:
+            if not idle["sleep"] and time.time() - idle["last"] > 600:
+                idle["sleep"] = True
+                st["sleeping"] = True
+                st["mood"] = "sleepy"
+                save_state(st)
+                redraw("打个盹…")
+            elif idle["sleep"] and time.time() - idle["last"] < 3:
+                idle["sleep"] = False
+                st["sleeping"] = False
+                st["mood"] = "normal"
+                save_state(st)
+                redraw(LABELS.get(mascot_name, ""))
+        except Exception:
+            pass
+        root.after(15000, tick)
+
+    for seq in ("<Motion>", "<ButtonPress-1>", "<B1-Motion>"):
+        root.bind(seq, lambda e: wake(), add="+")
+
+    root.after(15000, tick)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

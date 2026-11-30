@@ -1,7 +1,8 @@
-# ---------- 打包产物（体积大，不入库）----------
+﻿# ---------- 打包产物（体积大，不入库）----------
 build/
 dist/
 *.spec.bak
+*.zip
 
 # ---------- Python ----------
 __pycache__/
@@ -32,8 +33,30 @@ qingji_data.json
 
 # ---------- 编辑器 / 系统 ----------
 .idea/
-.vscode/
+# .vscode 的调试配置要跟着仓库走，只忽略本机个人设置
+.vscode/*
+!.vscode/launch.json
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/extensions.json
 *.swp
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---------- 杂项：flet 运行残留 / pip 解包 / 安装包中间产物 ----------
+pip-unpack-*/
+build_installer/
+.shots/
+
+# ---------- 临时调试文件 ----------
+*.pid
+*.log
+nul
+src/main_backup_*.py
+
+# ---------- Node 依赖（DSH 插件用，不入库）----------
+node_modules/
+
+/tmp*/
+

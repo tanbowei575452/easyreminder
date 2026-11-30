@@ -1,0 +1,29 @@
+# dsh-plugin-qingji-ai —— 轻记 · 本地 AI 网关
+#
+# 挂载一个 Host 插件：在 127.0.0.1 起 OpenAI 兼容的本地 HTTP 网关（默认 :8731），
+# 大脑走 DSH 当前模型（ctx.llm.stream），让轻记的内置 AI 通道无需自填 API Key。
+#
+# 端点（全部带 Bearer token 鉴权，/health、/v1/models 公开）：
+#   POST /v1/chat/completions   OpenAI 兼容（轻记 ai_client 直接可用）
+#   POST /chat                  简单 {system,user} -> {text}（轻记 Python 插件用）
+#   GET  /health                自检
+#   GET  /v1/models             模型发现
+#
+# 部署项全部可选：留空就用可移植默认值（用户级目录 + 自动令牌），
+# 换位置/端口用环境变量 QINGJI_AI_BRIDGE_DIR / QINGJI_AI_PORT，或改下面的 config。
+- insert:
+    - id: dsh-plugin-qingji-ai
+      name: 'dsh-plugin-qingji-ai'
+      config:
+        enabled: true
+        host: "127.0.0.1"
+        port: 8731
+        # 空 = 首次生成并持久化到 bridge 文件，跨重启稳定
+        token: ""
+        # 空 = %LOCALAPPDATA%\dsh-qingji-ai\bridge.json（macOS/Linux 为 ~/.local/share/dsh-qingji-ai/）
+        bridgeFile: ""
+        # 空 = 用 DSH 当前默认模型；也可显式写 provider/model 覆盖
+        provider: ""
+        model: ""
+        maxTokens: 700
+        temperature: 0.3

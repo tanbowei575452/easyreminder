@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Qingji AI Gateway",
+    "description": "Local OpenAI-compatible AI gateway for the Qingji desktop app, driven by the DSH model — no separate API key needed."
+  }
+}

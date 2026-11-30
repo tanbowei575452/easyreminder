@@ -1,0 +1,30 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "轻记：运行",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": ["${workspaceFolder}/src/main.py"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "轻记：打包 exe",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/pyinstaller.exe",
+      "args": ["--noconfirm", "--clean", "轻记.spec"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "group": "build"
+    },
+    {
+      "label": "轻记：运行 exe",
+      "type": "shell",
+      "command": "${workspaceFolder}/dist/轻记.exe",
+      "options": { "cwd": "${workspaceFolder}/dist" },
+      "problemMatcher": []
+    }
+  ]
+}

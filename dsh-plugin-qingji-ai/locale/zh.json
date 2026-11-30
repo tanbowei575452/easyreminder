@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "轻记 AI 网关",
+    "description": "为「轻记」桌面应用提供本地 OpenAI 兼容 AI 网关，由 DSH 当前模型驱动，无需再填 API Key。"
+  }
+}
