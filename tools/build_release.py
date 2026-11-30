@@ -95,11 +95,14 @@ def copy_extras():
                         dirs_exist_ok=True)
         log(f"DSH 网关插件已复制：{dst_bundle}")
 
-    # 3) 完整功能介绍
+    # 3) 完整功能介绍：单独放在压缩包外面（和 zip 同级），方便不接压就能看
     doc = ROOT / "功能介绍.md"
     if doc.exists():
-        shutil.copy2(doc, APP_DIR / "功能介绍.md")
-        log("功能介绍已复制")
+        stale = APP_DIR / "功能介绍.md"
+        if stale.exists():
+            stale.unlink()
+        shutil.copy2(doc, DIST / "功能介绍.md")
+        log("功能介绍已放到 zip 同级（不进压缩包）")
 
 
 def zip_dir(src, out, top_dir=None, exclude=()):
