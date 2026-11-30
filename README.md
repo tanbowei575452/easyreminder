@@ -4,6 +4,8 @@
 
 把要做的事轻轻放下 —— 不打卡焦虑，不堆任务清单。
 
+> **完整功能说明见 [功能介绍.md](功能介绍.md)**（v3.1，含 AI 接入的两种方案）。
+
 ## 功能
 
 | 类型 | 说明 |
@@ -19,10 +21,23 @@
 
 - **四象限视图**：重要 × 紧急 2×2 面板，点击条目直接编辑
 - **额度进度条**：约束类事项按月/周/日统计用量，一格一次，用掉变灰、超额变红
-- **多主题配色**：薄荷绿 / 天空蓝 / 樱花粉 / 暖阳橙 / 薰衣草 / 森林绿
-- **自定义标签与字体**
+- **课表**：周视图 + 格子视图，Excel 导入 / AI 识别
+- **专注**：番茄钟、专注记录、分心监督（可选 AI）
+- **提醒**：独立浮窗进程 + 系统通知 + 任务栏闪动，浮窗位置/大小/吉祥物/快捷键可调
+- **桌宠**：小墨 / 爱莉希雅 / 奶龙三套形象，摸头、双击 AI 对话、拖拽吸附、全局热键
+- **多主题配色**：薄荷清爽 / 樱花少女 / 夜空静谧 / 森林散步 / 晴空蓝调 + 完整主题编辑器
+- **自定义标签与字体**，竖屏布局
 - **双通道存储**：JSON 文件 + 本地镜像，文件丢了还能从镜像恢复
-- **导出/导入**：一键生成备份文件（存到手机「下载」目录），也能从文件读回
+- **导出/导入**：一键生成备份文件，也能从文件读回
+
+## AI 接入（二选一）
+
+1. **用现成服务**：设置 → AI 接入，选预设（DeepSeek / OpenAI / 通义千问 / 智谱 / Ollama / LM Studio / 自定义），填 Key。
+2. **用 DSH 的模型**：装本仓库的 [`dsh-plugin-qingji-ai`](dsh-plugin-qingji-ai/README.md)，
+   它在本机 `127.0.0.1:8731` 起一个 OpenAI 兼容网关，把请求转给 DeepSeek Harness 当前模型 ——
+   不必再买第二份 Key。接线：`python dsh-plugin-qingji-ai/tools/wire_qingji.py`。
+
+也可以自己写插件：把 `*.py` 放进 `plugins/`，实现 `chat(cfg, system, user)`。
 
 ## 运行
 
@@ -35,6 +50,7 @@ python -m venv .venv
 ```
 
 数据保存在 `~/.qingji/qingji_data.json`（桌面）或应用私有目录（安卓），首次运行自动创建。
+便携版则保存在 exe 同目录的 `.qingji_data/`。
 
 ### 在编辑器中调试
 
@@ -54,10 +70,16 @@ python -m venv .venv
 
 ```bash
 pip install pyinstaller==6.22.3
-pyinstaller --noconfirm --clean 轻记.spec
+.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean 轻记.spec
 ```
 
-产物在 `dist/轻记.exe`。
+产物在 `dist/轻记/轻记.exe`（onedir）。再执行发布组装：
+
+```bash
+.venv\Scripts\python.exe tools\build_release.py
+```
+
+会生成 `dist/轻记-便携版-v3.1.zip`（含插件、功能介绍、空数据目录）。
 
 ### 安卓 APK
 
@@ -70,10 +92,20 @@ flet build apk
 ## 项目结构
 
 ```
-src/main.py        应用全部代码（单文件）
-轻记.spec          PyInstaller 打包配置
-pyproject.toml     项目元信息 + Flet 构建配置
-assets/            图标资源
+src/main.py             主程序（界面 / 事项 / 设置）
+src/ai_providers.py     AI 统一接入（预设 + 插件协议 + 配置读取）
+src/ai_client.py        OpenAI 兼容请求
+src/focus.py            番茄钟
+src/course.py           课表解析
+src/bubble.py           提醒浮窗（独立进程）
+src/pet_app.py          桌宠
+src/app_guard.py        应用守护 / 黑白名单
+src/killfeed.py         击杀提示
+plugins/                轻记 AI 插件目录（如 dsh_ai.py）
+dsh-plugin-qingji-ai/   DSH AI 网关插件（Node，零依赖）
+轻记.spec               PyInstaller 打包配置
+tools/                  版本资源、发布组装脚本
+功能介绍.md             完整功能文档
 ```
 
 ## 已知问题
