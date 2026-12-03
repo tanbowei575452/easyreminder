@@ -6,6 +6,19 @@
 
 > **完整功能说明见 [功能介绍.docx](功能介绍.docx)**（v3.4，Word 版，含 AI 接入的两种方案）。
 
+## 下载
+
+不想折腾环境？直接拿成品：
+
+[![download](https://img.shields.io/badge/download-v3.8-brightgreen.svg)](https://github.com/tanbowei575452/easyreminder/releases/latest)
+
+- **便携版（推荐）**：[qingji-v3.8-portable.zip](https://github.com/tanbowei575452/easyreminder/releases/latest/download/qingji-v3.8-portable.zip)
+  解压到任意目录，双击 `轻记.exe` 或 `Start.bat`
+- **单文件版**：[qingji-v3.8-single.exe](https://github.com/tanbowei575452/easyreminder/releases/latest/download/qingji-v3.8-single.exe)
+  一个 exe，双击即用，首次启动稍慢
+
+运行环境：Windows 10/11 x64，**不需要安装 Python**。数据存在程序同目录的 `.qingji_data/`，换机器整个目录拷走即可。
+
 ## 功能
 
 | 类型 | 说明 |
