@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 APP_DIR = ROOT / "dist" / "轻记"
 DIST = ROOT / "dist"
-VERSION = "3.9"
+VERSION = "3.9.1"
 
 
 def log(msg):

@@ -1,6 +1,6 @@
 [project]
 name = "qingji"
-version = "3.9.0"
+version = "3.9.1"
 description = "轻记 · 事项提醒"
 
 [tool.flet]

@@ -3151,7 +3151,7 @@ def main(page: ft.Page):
                         on_click=lambda e: open_editor(None), ink=True,
                     ),
                 ], spacing=0),
-            ], spacing=0, width=360, height=118,
+            ], spacing=0, width=360, height=sc(118),
                 vertical_alignment=ft.CrossAxisAlignment.CENTER),
             width=INNER_W, height=max(150, INNER_H - 30),
             alignment=ft.alignment.center,
@@ -3428,7 +3428,7 @@ def main(page: ft.Page):
                 txt(lines[1] if len(lines) > 1 else "",
                     9.5, UI["text_faint"], text_align=ft.TextAlign.CENTER),
             ], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
-            width=INNER_W, height=176, alignment=ft.alignment.center,
+            width=INNER_W, height=sc(176), alignment=ft.alignment.center,
         )
 
     def checkin_streak(it):
@@ -4029,14 +4029,16 @@ def main(page: ft.Page):
                          width=INNER_W)
 
     def stat_tile(label, value, color):
+        # 字号走 txt() 会按 UI_SCALE 放大，卡片高度和 padding 必须一起放大，
+        # 否则大窗口下数字和标签会把 72 高的卡片撑破，标签下半截被裁掉。
         return ft.Container(
             content=ft.Column([
                 txt(value, 19, color, ft.FontWeight.W_700),
                 ft.Container(height=1),
                 txt(label, 9, UI["text_faint"]),
             ], spacing=0),
-            padding=ft.padding.symmetric(horizontal=12, vertical=9),
-            height=72,
+            padding=ft.padding.symmetric(horizontal=sc(12), vertical=sc(9)),
+            height=sc(72),
             bgcolor="#FFFFFF", border_radius=16,
             border=ft.border.all(1, a(UI["shadow"], 0.05)),
             shadow=ft.BoxShadow(blur_radius=11, color=a(UI["shadow"], 0.07),
@@ -4802,7 +4804,7 @@ def main(page: ft.Page):
                     txt(sub, 9.5, UI["text_faint"], text_align=ft.TextAlign.CENTER),
                 ], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                     alignment=ft.MainAxisAlignment.CENTER),
-                alignment=ft.alignment.center, width=INNER_W, height=178,
+                alignment=ft.alignment.center, width=INNER_W, height=sc(178),
             ),
             ft.Container(height=10),
             ft.Row(btns, spacing=0, alignment=ft.MainAxisAlignment.CENTER, width=INNER_W),

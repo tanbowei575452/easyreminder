@@ -10,11 +10,11 @@
 
 不想折腾环境？直接拿成品：
 
-[![download](https://img.shields.io/badge/download-v3.9-brightgreen.svg)](https://github.com/tanbowei575452/easyreminder/releases/latest)
+[![download](https://img.shields.io/badge/download-v3.9.1-brightgreen.svg)](https://github.com/tanbowei575452/easyreminder/releases/latest)
 
-- **便携版（推荐）**：[qingji-v3.9-portable.zip](https://github.com/tanbowei575452/easyreminder/releases/latest/download/qingji-v3.9-portable.zip)
+- **便携版（推荐）**：[qingji-v3.9.1-portable.zip](https://github.com/tanbowei575452/easyreminder/releases/latest/download/qingji-v3.9.1-portable.zip)
   解压到任意目录，双击 `轻记.exe` 或 `Start.bat`
-- **安装版**：[qingji-v3.9-setup.exe](https://github.com/tanbowei575452/easyreminder/releases/latest/download/qingji-v3.9-setup.exe)
+- **安装版**：[qingji-v3.9.1-setup.exe](https://github.com/tanbowei575452/easyreminder/releases/latest/download/qingji-v3.9.1-setup.exe)
   安装到本机，自动建桌面/开始菜单快捷方式，可在「设置 → 应用」里卸载
 
 运行环境：Windows 10/11 x64，**不需要安装 Python**。数据存在程序同目录的 `.qingji_data/`，换机器整个目录拷走即可。
