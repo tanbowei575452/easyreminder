@@ -135,6 +135,9 @@ def _parent_alive(ppid):
     try:
         import ctypes
         k = ctypes.windll.kernel32
+        # 64 位句柄必须声明 restype，否则会被截断成 32 位
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
         h = k.OpenProcess(0x1000, False, int(ppid))   # PROCESS_QUERY_LIMITED_INFORMATION
         if not h:
             return False
@@ -309,10 +312,16 @@ def run_daemon():
         return 1
     qdir = _queue_dir()
     stop_file = qdir / "stop"
-    # 清掉上次遗留的触发文件，避免启动瞬间连播
+    # 清掉上次遗留的触发文件，避免启动瞬间连播；刚写入的不动，
+    # 否则主程序在守护进程启动前后写入的反馈会被无条件删掉。
     try:
+        _now = time.time()
         for f in qdir.glob("*.json"):
-            f.unlink()
+            try:
+                if _now - f.stat().st_mtime > 60:
+                    f.unlink()
+            except Exception:
+                pass
     except Exception:
         pass
     try:

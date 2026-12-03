@@ -22,8 +22,8 @@
     {
       "label": "轻记：运行 exe",
       "type": "shell",
-      "command": "${workspaceFolder}/dist/轻记.exe",
-      "options": { "cwd": "${workspaceFolder}/dist" },
+      "command": "${workspaceFolder}/dist/轻记/轻记.exe",
+      "options": { "cwd": "${workspaceFolder}/dist/轻记" },
       "problemMatcher": []
     }
   ]

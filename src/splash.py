@@ -109,12 +109,12 @@ def run_splash(payload_json="{}"):
     # 单实例检查：避免多个开屏动画进程同时运行
     if _is_splash_running():
         return 0
-    # 获取锁：写入 PID，确保原子性
+    # 获取锁：写入 PID，确保原子性（Windows 上 rename 覆盖已存在文件会失败，
+    # 之前失败被吞掉，极短时间重复启动就会出现两个开屏）
     try:
-        import tempfile
         tmp = lock_file.with_suffix(".lock.tmp")
         tmp.write_text(str(os.getpid()), encoding="utf-8")
-        tmp.rename(lock_file)
+        os.replace(tmp, lock_file)
     except Exception:
         pass
 

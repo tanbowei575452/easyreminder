@@ -436,11 +436,29 @@ def _today_brief(limit=5):
     return head
 
 
-def ask_deepseek(key, question, model="deepseek-chat", history=None):
-    """调 DeepSeek 官方接口；返回 (回答, 错误)。
-    API Key 只放在本地请求头里，绝不会写进消息内容上传。"""
-    import urllib.request
+def _main_ai_config():
+    """读主程序的 AI 配置（服务商 / Key / 模型），读不到返回空 dict。"""
+    try:
+        import ai_providers
+        cfg = ai_providers.read_ai_config()
+        return cfg if cfg.get("ai_api_key") else {}
+    except Exception:
+        return {}
+
+
+def ask_deepseek(key, question, model="deepseek-chat", history=None, base_url=None):
+    """调 OpenAI 兼容接口；返回 (回答, 错误)。
+    API Key 只放在本地请求头里，绝不会写进消息内容上传。
+    base_url 为空时沿用 DeepSeek 官方地址，保持旧行为。"""
     import urllib.error
+    import urllib.request
+    url = DEEPSEEK_URL
+    if base_url:
+        try:
+            import ai_client
+            url = ai_client.endpoint(base_url)
+        except Exception:
+            url = str(base_url).rstrip("/") + "/v1/chat/completions"
     messages = [
         {"role": "system",
          "content": "你是「轻记」桌面上的小宠物，名字叫小轻。"
@@ -460,7 +478,7 @@ def ask_deepseek(key, question, model="deepseek-chat", history=None):
         "stream": False,
     }
     req = urllib.request.Request(
-        DEEPSEEK_URL,
+        url,
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json",
                  "Authorization": f"Bearer {key}"},
@@ -1036,6 +1054,19 @@ def main():
                 gif_timer["idx"] = 0
                 # 走统一调度链：显示第 0 帧并只注册一个定时器
                 _play_gif_next(shown, gif_frames_cache)
+            elif img is not None:
+                # GIF 解码失败时至少把静态首帧显示出来
+                try:
+                    ph = ImageTk.PhotoImage(img)
+                    holder["img"] = ph
+                    canvas.delete("all")
+                    canvas.create_image(0, 0, anchor="nw", image=ph)
+                except Exception:
+                    pass
+            # GIF 分支以前直接 return，把所有气泡提示都吞掉；默认形象就是 GIF，
+            # 等于投喂/任务完成/提醒反馈在默认配置下 100% 不显示。
+            if hint:
+                show_bubble(hint)
             return
         img = result
         old = holder.get("pil")
@@ -1231,49 +1262,48 @@ def main():
         link["snap"] = snap
 
     # ---------------- 浮窗统一「点外部关闭」管理 ----------------
-    _outside_bindings = {}  # win_id -> (close_fn, bound_cb)
+    # tkinter 的 unbind_all(sequence, funcid) 并不存在按 funcid 解绑的版本，
+    # 旧实现把函数对象当第二个参数传进去，TypeError 被 except 吞掉，
+    # 结果是监听只增不减、越开越多窗口就越卡。这里改成单个全局派发器：
+    # 绑定只做一次，解绑只是从登记表里移除。
+    _outside_bindings = {}   # win_id -> (win, close_fn)
+    _outside_hooked = {"on": False}
 
-    def stop_outside(win=None):
-        """取消指定窗口的外部点击监听；不传 win 则清空所有。"""
-        to_remove = []
-        for win_id, (close_fn, cb) in _outside_bindings.items():
-            if win is not None and win_id != id(win):
+    def _outside_dispatch(e):
+        for win_id, (win, close_fn) in list(_outside_bindings.items()):
+            try:
+                if not win.winfo_exists():
+                    _outside_bindings.pop(win_id, None)
+                    continue
+                wx, wy = win.winfo_rootx(), win.winfo_rooty()
+                ww, wh = win.winfo_width(), win.winfo_height()
+            except Exception:
+                _outside_bindings.pop(win_id, None)
                 continue
-            try:
-                root.unbind_all("<ButtonPress-1>", cb)
-            except Exception:
-                pass
-            to_remove.append(win_id)
-        for wid in to_remove:
-            _outside_bindings.pop(wid, None)
-
-    def watch_outside(win, close_fn):
-        """点击窗口外部时关闭该窗口；支持多窗口共存。"""
-        win_id = id(win)
-        # 先取消旧绑定
-        if win_id in _outside_bindings:
-            old_cb = _outside_bindings[win_id][1]
-            try:
-                root.unbind_all("<ButtonPress-1>", old_cb)
-            except Exception:
-                pass
-            del _outside_bindings[win_id]
-
-        def on_press(e):
-            try:
-                wx = win.winfo_rootx()
-                wy = win.winfo_rooty()
-                ww = win.winfo_width()
-                wh = win.winfo_height()
-            except Exception:
-                return
             inside = (wx <= e.x_root <= wx + ww and
                       wy <= e.y_root <= wy + wh)
             if not inside:
-                close_fn()
+                try:
+                    close_fn()
+                except Exception:
+                    pass
 
-        _outside_bindings[win_id] = (close_fn, on_press)
-        root.bind_all("<ButtonPress-1>", on_press, add="+")
+    def stop_outside(win=None):
+        """取消指定窗口的外部点击监听；不传 win 则清空所有。"""
+        if win is None:
+            _outside_bindings.clear()
+        else:
+            _outside_bindings.pop(id(win), None)
+
+    def watch_outside(win, close_fn):
+        """点击窗口外部时关闭该窗口；支持多窗口共存。"""
+        _outside_bindings[id(win)] = (win, close_fn)
+        if not _outside_hooked["on"]:
+            try:
+                root.bind_all("<ButtonPress-1>", _outside_dispatch, add="+")
+                _outside_hooked["on"] = True
+            except Exception:
+                _outside_hooked["on"] = False
 
     # ---------------- 今日卡片 ----------------
     card = {"win": None}
@@ -1293,7 +1323,10 @@ def main():
         try:
             d = json.load(open(data_file(), encoding="utf-8"))
             items = d.get("items", [])
-            pending = [x for x in items if not x.get("done")]
+            pending = [x for x in items
+                       if isinstance(x, dict) and not x.get("done")]
+            # 按创建时间倒序：先完成最新记下的事，而不是 JSON 里的原始顺序
+            pending.sort(key=lambda x: -int(x.get("createdAt", 0) or 0))
             if not pending:
                 show_bubble("今天所有事都做完啦～")
                 return
@@ -1496,7 +1529,10 @@ def main():
             if not st.get("ai_enabled", True):
                 say("AI 功能现在是关着的，右键桌宠 → 开启 AI 问答 就能用啦")
                 return
-            key = st.get("ai_key") or ""
+            own_key = st.get("ai_key") or ""
+            # 桌宠自己没填 Key 时，回退到主程序配置的服务商（而不是硬编码 DeepSeek）
+            main_cfg = {} if own_key else _main_ai_config()
+            key = own_key or main_cfg.get("ai_api_key", "")
             if not key:
                 say("还没有 API Key，右键桌宠 → 设置 API Key")
                 ask_key()
@@ -1509,7 +1545,10 @@ def main():
             del history[:-12]
 
             def work():
-                ans, err = ask_deepseek(key, q, history=list(history))
+                ans, err = ask_deepseek(
+                    key, q, history=list(history),
+                    model=main_cfg.get("ai_model") or "deepseek-chat",
+                    base_url=main_cfg.get("ai_base_url") or "")
                 if ans:
                     history.append({"role": "assistant", "content": ans})
                     del history[:-12]

@@ -10,6 +10,7 @@
 """
 import json
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -38,7 +39,9 @@ def endpoint(base):
     low = b.lower()
     if low.endswith("/chat/completions"):
         return b
-    if low.endswith("/v1"):
+    # 已经带版本号路径（/v1、/v4、/api/paas/v4 等）就只补 chat/completions，
+    # 不能再无条件加 /v1，否则智谱这类 /v4 接口会变成 /v4/v1/chat/completions。
+    if re.search(r"/v\d+$", low):
         return b + "/chat/completions"
     # 常见域名根地址默认补 /v1；自定义完整路径（含 chat/completions）已上面处理
     return b + "/v1/chat/completions"
@@ -165,9 +168,12 @@ def recommend_apps(cfg, goal, whitelist=None, blacklist=None, timeout=25):
     for it in arr:
         if not isinstance(it, dict):
             continue
-        name = re.sub(r"[^a-z0-9_\-\u4e00-\u9fff]", "",
-                      str(it.get("name") or "").strip().lower())
-        name = name[:-4] if name.endswith(".exe") else name
+        raw_name = str(it.get("name") or "").strip().lower()
+        if raw_name.endswith(".exe"):
+            raw_name = raw_name[:-4]
+        # 先去掉 .exe 再清非法字符，否则 "chrome.exe" 会变成 "chromeexe"，
+        # 后面 endswith(".exe") 永远为假，名单里存进去也匹配不到进程。
+        name = re.sub(r"[^a-z0-9_\-\u4e00-\u9fff]", "", raw_name)
         side = str(it.get("side") or "").strip().lower()
         if not name or side not in ("white", "black") or name in seen:
             continue
@@ -231,10 +237,14 @@ def review(cfg, goal, records=None, focus_minutes=0, violations=0, timeout=20):
     for r in recs[-8:]:
         if not isinstance(r, dict):
             continue
-        recent.append(
-            f"{r.get('end', '')[:16]} 专注{r.get('minutes', r.get('duration', '?'))}分钟 "
-            f"{r.get('status', '')}"
-        )
+        ended = r.get("end")
+        try:
+            # focus.make_record 写的是 int 时间戳，直接切片会 TypeError
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ended)))
+        except Exception:
+            when = "?"
+        mins = r.get("min", r.get("minutes", r.get("duration", "?")))
+        recent.append(f"{when} 专注{mins}分钟 {r.get('status', '')}")
     prompt = (
         f"目标：{goal or '保持稳定专注'}\n"
         f"今日专注分钟：{focus_minutes}\n近几次记录：\n" + "\n".join(recent) + "\n"
@@ -251,9 +261,12 @@ def list_candidates(exclude=None, limit=40):
         import ctypes
         from ctypes import wintypes
         k = ctypes.windll.kernel32
+        # 64 位句柄必须声明 restype，否则默认 c_int 会把句柄截断成 32 位
+        k.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
         # CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS=2)
         snap = k.CreateToolhelp32Snapshot(2, 0)
-        if snap == -1:
+        if not snap or snap == 0xFFFFFFFFFFFFFFFF:
             return []
         class PROCESSENTRY32(ctypes.Structure):
             _fields_ = [

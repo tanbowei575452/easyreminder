@@ -63,8 +63,14 @@ def run_bubble(payload_json):
     pos = str(payload.get("pos", "br") or "br")
     size = str(payload.get("size", "m") or "m")
     msize = str(payload.get("mascot_size", "m") or "m")
-    keep = int(payload.get("keep", 60) or 60)
-    keys_raw = payload.get("keys") or {}
+    # keep 来自外部 JSON，非法值不能让进程直接崩掉（原来 int() 在 try 外）
+    try:
+        keep = max(5, min(600, int(float(payload.get("keep", 60) or 60))))
+    except Exception:
+        keep = 60
+    keys_raw = payload.get("keys")
+    if not isinstance(keys_raw, dict):
+        keys_raw = {}
     keys = {
         "done": str(keys_raw.get("done", "a") or "a"),
         "snooze": str(keys_raw.get("snooze", "d") or "d"),

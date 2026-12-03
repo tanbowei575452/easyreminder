@@ -287,6 +287,7 @@ def _elysian_gif_path(mascot):
 
 # 爱莉希雅 GIF 逐帧缓存：mascot -> [(frame_pil, duration_ms), ...]
 _GIF_FRAMES = {}
+_GIF_FRAMES_MAX = 3      # 每只解码后几十 MB，必须限制同时缓存的数量
 _GIF_STATE = {"name": None, "idx": 0}
 
 
@@ -309,6 +310,14 @@ def _load_gif_frames(name, gif_path):
             # W/H 基准 200x240，最大 scale=160%，render_nailong 再 2x 超采样
             frame.thumbnail((640, 768), Image.LANCZOS)
             frames.append((frame.copy(), dur))
+        # 简单 FIFO 上限：17 只形象全轮换一遍否则能吃掉近 1GB 常驻内存。
+        # 优先淘汰非当前播放的形象，避免动画中途重新解码。
+        while len(_GIF_FRAMES) >= _GIF_FRAMES_MAX:
+            victim = next((k for k in _GIF_FRAMES
+                           if k != _GIF_STATE.get("name")), None)
+            if victim is None:
+                break
+            _GIF_FRAMES.pop(victim, None)
         _GIF_FRAMES[name] = frames
     except Exception as e:
         _debug_log(f"load gif frames failed {name}: {e}")
@@ -585,6 +594,9 @@ def _pid_alive(pid):
         import ctypes
         from ctypes import wintypes
         k = ctypes.windll.kernel32
+        # 64 位句柄必须声明 restype，否则会被截断成 32 位
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
         h = k.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
         if not h:
             return False
@@ -1201,6 +1213,19 @@ def main():
 
     def _read_ai_config():
         """读取主程序的 AI 配置（从 qingji_data.json）。"""
+        # 主程序可能把数据写在 CWD / exe 同级 / LOCALAPPDATA 三处之一，
+        # 统一走 ai_providers 的候选搜索，避免桌宠读不到配置。
+        try:
+            import ai_providers
+            cfg = ai_providers.read_ai_config()
+            if cfg.get("ai_api_key"):
+                return {
+                    "base_url": cfg.get("ai_base_url", ""),
+                    "api_key": cfg.get("ai_api_key", ""),
+                    "model": cfg.get("ai_model", "") or "deepseek-chat",
+                }
+        except Exception:
+            pass
         try:
             main_data = _app_dir() / ".qingji_data" / "qingji_data.json"
             if not main_data.exists():
@@ -1224,7 +1249,12 @@ def main():
         if not base:
             base = "https://api.deepseek.com"
         import urllib.request, urllib.error
-        url = base.rstrip("/") + "/v1/chat/completions"
+        # 地址可能已经带 /v1 或 /v4，交给 ai_client.endpoint 统一补全
+        try:
+            import ai_client
+            url = ai_client.endpoint(base)
+        except Exception:
+            url = base.rstrip("/") + "/v1/chat/completions"
         payload = json.dumps({
             "model": model,
             "messages": [
@@ -1249,10 +1279,13 @@ def main():
         """双击桌宠 → 弹出 AI 对话窗口。"""
         if _ai_chat_win[0] is not None:
             try:
-                _ai_chat_win[0].lift()
+                if _ai_chat_win[0].winfo_exists():
+                    _ai_chat_win[0].lift()
+                    return
             except Exception:
                 pass
-            return
+            # 窗口已被销毁：清掉僵尸句柄，下面重新创建
+            _ai_chat_win[0] = None
         cfg = _read_ai_config()
         has_key = bool(cfg.get("api_key"))
 
@@ -1269,6 +1302,15 @@ def main():
         win.geometry(f"{w}x{h}+{px}+{py}")
 
         history = []  # 对话历史显示
+
+        def close_chat(_e=None):
+            """统一关闭入口：销毁窗口并把全局句柄置空，否则关一次后再也打不开。"""
+            try:
+                win.destroy()
+            except Exception:
+                pass
+            if _ai_chat_win[0] is win:
+                _ai_chat_win[0] = None
 
         def do_send(e=None):
             txt = tf.get("1.0", "end-1c").strip()
@@ -1297,7 +1339,15 @@ def main():
             for role, msg in history[-6:]:
                 prefix = "你：" if role == "user" else "AI："
                 lines.append(f"{prefix}{msg}")
-            hist_txt.configure(text="\n".join(lines))
+            # tk.Text 不支持 -text 配置项，必须先恢复可写、清空、插入、再锁回去
+            try:
+                hist_txt.configure(state="normal")
+                hist_txt.delete("1.0", "end")
+                hist_txt.insert("1.0", "\n".join(lines))
+                hist_txt.configure(state="disabled")
+                hist_txt.see("end")
+            except Exception:
+                pass
 
         # UI 构造
         title_bar = tk.Frame(win, bg="#F2F8F5", height=32)
@@ -1306,7 +1356,7 @@ def main():
                  fg="#26332D", bg="#F2F8F5").pack(side="left", padx=10, pady=6)
         tk.Label(title_bar, text="✕", font=("Microsoft YaHei UI", 10),
                  fg="#8A9A94", bg="#F2F8F5", cursor="hand2").pack(side="right", padx=10, pady=4)
-        title_bar.bind("<Button-1>", lambda e: win.destroy())
+        title_bar.bind("<Button-1>", close_chat)
 
         hist_txt = tk.Text(win, height=6, width=30, font=("Microsoft YaHei UI", 9),
                            bg="#FAFCFB", fg="#2B3A33", wrap="word",
@@ -1332,8 +1382,8 @@ def main():
         if not has_key:
             lab_res.configure(text="💡 未配置 AI Key，去设置填上即可使用")
 
-        win.bind("<Escape>", lambda e: win.destroy())
-        win.protocol("WM_DELETE_WINDOW", lambda: (_ai_chat_win.__setitem__(0, None), win.destroy()))
+        win.bind("<Escape>", close_chat)
+        win.protocol("WM_DELETE_WINDOW", close_chat)
         _ai_chat_win[0] = win
 
     def build_rows():
@@ -1673,31 +1723,42 @@ def main():
                     save_state(st)
                     return
         
-        # 深夜提醒
+        # 深夜提醒：每天只弹一次（current_time 是 HH:MM，字符串比较会让它每分钟都成立）
         if current_time >= LATE_NIGHT_START:
-            flash("sleep", random_bubble("late_night"))
-            st["last_reminder"] = current_time
-            save_state(st)
+            day_key = now.strftime("%Y-%m-%d")
+            if st.get("late_night_day") != day_key:
+                st["late_night_day"] = day_key
+                flash("sleep", random_bubble("late_night"))
+                st["last_reminder"] = current_time
+                save_state(st)
             return
-        
-        # 早起提醒
+
+        # 早起提醒：同样每天一次
         if current_time <= "06:00":
-            flash("surprise", "早呀～新的一天开始啦！")
-            st["last_reminder"] = current_time
-            save_state(st)
+            day_key = now.strftime("%Y-%m-%d")
+            if st.get("morning_day") != day_key:
+                st["morning_day"] = day_key
+                flash("surprise", "早呀～新的一天开始啦！")
+                st["last_reminder"] = current_time
+                save_state(st)
     
-    # 全局热键
+    # 全局热键：180ms 轮询一次，必须做「按下沿」检测，
+    # 否则按住不放会每 180ms 反复切换一次穿透/显隐。
+    hotkey_latch = {"p": False, "h": False, "r": False}
+
     def hotkey_tick():
         ctrl = key_held(0x11)
         alt = key_held(0x12)
         if ctrl and alt:
-            VK_P, VK_H, VK_R = 0x50, 0x48, 0x52
-            if key_held(VK_P):
-                toggle_click()
-            if key_held(VK_H):
-                toggle_hidden()
-            if key_held(VK_R):
-                reset_pos()
+            for vk, slot, fn in ((0x50, "p", toggle_click),
+                                 (0x48, "h", toggle_hidden),
+                                 (0x52, "r", reset_pos)):
+                down = key_held(vk)
+                if down and not hotkey_latch[slot]:
+                    fn()
+                hotkey_latch[slot] = down
+        else:
+            hotkey_latch["p"] = hotkey_latch["h"] = hotkey_latch["r"] = False
         maybe_restore_face()
         root.after(180, hotkey_tick)
     

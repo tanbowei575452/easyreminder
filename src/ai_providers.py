@@ -17,7 +17,7 @@ PRESETS = {
     "DeepSeek": ("https://api.deepseek.com", "deepseek-chat", "国产性价比高，推荐", True),
     "OpenAI": ("https://api.openai.com", "gpt-4o-mini", "官方 GPT 系列", True),
     "通义千问": ("https://dashscope.aliyuncs.com/compatible-mode", "qwen-plus", "阿里云 OpenAI 兼容模式", True),
-    "智谱 GLM": ("https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", "智谱 OpenAI 兼容", True),
+    "智谱 GLM": ("https://open.bigmodel.cn/api/paas/v4/chat/completions", "glm-4-flash", "智谱 OpenAI 兼容", True),
     "Ollama 本地": ("http://localhost:11434", "qwen2.5", "本地免费，需先装 Ollama", False),
     "LM Studio": ("http://localhost:1234", "local-model", "本地免费，需先开 LM Studio", False),
     "当前软件/自定义": ("", "", "填你自己的兼容接口地址与模型名", True),
@@ -34,8 +34,54 @@ def app_data_dir():
     return Path(__file__).resolve().parent.parent
 
 
+def config_candidates():
+    """主程序可能写入的数据文件位置，按可靠性排序。
+
+    main.py._pick_data_dir() 在源码模式用 CWD、打包模式用 exe 同级，
+    只读目录还会退到 %LOCALAPPDATA%\\轻记\\data。这里全部列出来，
+    桌宠/桌面整理才能读到主程序真正在用的那份配置。
+    """
+    out = []
+
+    def add(p):
+        try:
+            p = Path(p)
+            if p not in out:
+                out.append(p)
+        except Exception:
+            pass
+
+    try:
+        if getattr(sys, "frozen", False):
+            add(Path(sys.executable).resolve().parent / ".qingji_data" / "qingji_data.json")
+    except Exception:
+        pass
+    try:
+        add(Path(os.path.abspath(".")) / ".qingji_data" / "qingji_data.json")
+    except Exception:
+        pass
+    add(Path(__file__).resolve().parent.parent / ".qingji_data" / "qingji_data.json")
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        add(Path(local) / "轻记" / "data" / "qingji_data.json")
+        add(Path(local) / "轻记" / ".qingji_data" / "qingji_data.json")
+    try:
+        add(Path.home() / ".qingji" / "qingji_data.json")
+    except Exception:
+        pass
+    return out
+
+
 def config_path():
-    return app_data_dir() / ".qingji_data" / "qingji_data.json"
+    """返回实际存在的那份数据文件；都不存在时返回首选路径。"""
+    cands = config_candidates()
+    for p in cands:
+        try:
+            if p.exists():
+                return p
+        except Exception:
+            continue
+    return cands[0] if cands else Path(".qingji_data") / "qingji_data.json"
 
 
 def read_ai_config():

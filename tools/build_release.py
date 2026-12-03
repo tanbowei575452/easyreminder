@@ -8,10 +8,10 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path.cwd()
+ROOT = Path(__file__).resolve().parent.parent
 APP_DIR = ROOT / "dist" / "轻记"
 DIST = ROOT / "dist"
-VERSION = "3.8"
+VERSION = "3.9"
 
 
 def log(msg):
@@ -61,8 +61,8 @@ def write_docs():
         "        已移到「设置 → 桌面桌宠」，改完即时同步给桌宠。\n"
         "        全局热键：Ctrl+Alt+P 穿透、Ctrl+Alt+H 显隐、\n"
         "                  Ctrl+Alt+R 复位到右下角。\n\n"
-        "【界面】今日页统一 Things 3 式清爽布局：大日期 + 完成度进度条 +\n"
-        "        象限筛选标签 +「今天 / 今晚」分段清单。\n"
+        "【界面】今日页统一清爽布局：大日期 + 完成度进度条 +\n"
+        "        四象限宫格（重要/紧急两级交叉），点象限放大该组清单。\n"
         "【按钮字号】设置 → 界面 →「按钮字号」可选 小 / 标准 / 大 / 特大，\n"
         "        胶囊、按钮、外观页选项会立刻跟着变，不用重启。\n"
         "        按钮文字默认常规字重，只有选中项才加粗，不再整片发黑。\n"

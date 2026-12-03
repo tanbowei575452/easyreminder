@@ -58,6 +58,10 @@ def foreground_info():
         from ctypes import wintypes
         u = ctypes.windll.user32
         k = ctypes.windll.kernel32
+        # 64 位进程句柄必须声明 restype，否则默认 c_int 会截断句柄，
+        # 导致前台应用识别偶发失效。
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
         hwnd = u.GetForegroundWindow()
         if not hwnd:
             return 0, "", ""
@@ -118,6 +122,8 @@ def terminate_pid(pid, name=""):
     try:
         import ctypes
         k = ctypes.windll.kernel32
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
         h = k.OpenProcess(0x0001, False, int(pid))  # PROCESS_TERMINATE
         if not h:
             return False, "无权限结束该进程（需要管理员权限）"

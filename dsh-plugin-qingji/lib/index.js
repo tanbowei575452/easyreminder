@@ -22,8 +22,9 @@ function findDataFile() {
   if (env) return path.resolve(env);
   const local = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Local');
   const candidates = [
-    'D:\\轻记\\.qingji_data\\qingji_data.json',
+    // 不写死任何本机盘符：按主程序真实落点顺序找
     path.join(local, '轻记', '.qingji_data', 'qingji_data.json'),
+    path.join(local, '轻记', 'data', 'qingji_data.json'),
     path.join(PLUGIN_DIR, '..', '.qingji_data', 'qingji_data.json'),
     path.join(process.cwd(), '.qingji_data', 'qingji_data.json'),
   ];

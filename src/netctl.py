@@ -84,6 +84,7 @@ def disconnect():
     if not adapters:
         return False, "没有找到可操作的网卡，或 netsh 读取失败"
     disabled = []
+    failed = []
     for name, enabled in adapters:
         if not enabled:
             continue
@@ -92,6 +93,7 @@ def disconnect():
             disabled.append(name)
             _log(f"已禁用网卡: {name}")
         else:
+            failed.append(name)
             _log(f"禁用网卡失败: {name} -> {out}")
     if not disabled:
         return False, "断网失败：没有网卡被成功禁用（可能权限不足）"
@@ -109,6 +111,10 @@ def disconnect():
         for name in disabled:
             _run(["interface", "set", "interface", f"name={name}", "admin=enabled"])
         return False, "断网已回滚：无法保存恢复信息，请先检查数据目录写入权限"
+    if failed:
+        # 多网卡时只禁掉一部分不能报「已断网」，否则用户以为彻底断开了
+        return True, (f"断网不完整：已禁用 {'、'.join(disabled)}，"
+                      f"未成功 {'、'.join(failed)}（可能权限不足或网卡正忙）")
     return True, f"已断网，禁用网卡：{'、'.join(disabled)}"
 
 

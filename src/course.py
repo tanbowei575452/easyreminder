@@ -20,8 +20,10 @@ PERIODS = [
 ]
 
 # 表头关键词（用于智能列识别）
+# 注意：「周次」只属于周数，不能放进星期列关键词，否则表头「周次」会被认成
+# 星期列，真正的周数信息丢失。
 H_NAME = ("课程", "课程名", "课程名称", "科目", "课名", "名称", "course", "name")
-H_DAY = ("星期", "周几", "周次", "day", "礼拜", "天")
+H_DAY = ("星期", "周几", "day", "礼拜", "天")
 H_PERIOD = ("节次", "节", "第几节", "课时", "period", "时间", "起止", "节数")
 H_TEACHER = ("教师", "老师", "任课", "授课", "teacher")
 H_PLACE = ("地点", "教室", "上课地点", "教学地点", "room", "place", "位置")
@@ -240,7 +242,12 @@ def parse_table(rows):
         name = cell("name")
         if not name or not str(name).strip():
             continue
+        if "day" not in cols:
+            return [], "课表缺少「星期」列，无法判断每节课是周几；建议用内置模板"
         d = day_of(cell("day"))
+        if not d:
+            # 有星期列但这一行没填/填错：跳过，不要静默塞进周一
+            continue
         rng = None
         ptoken = cell("period")
         if ptoken is not None:
@@ -256,7 +263,7 @@ def parse_table(rows):
             rng = (8.0, 9.0)
         out.append({
             "name": str(name).strip()[:40],
-            "day": d or 1,
+            "day": d,
             "start": rng[0], "end": rng[1],
             "teacher": str(cell("teacher") or "").strip()[:30],
             "place": str(cell("place") or "").strip()[:30],
@@ -332,6 +339,9 @@ def hour_label(v):
         return str(v)
     h = int(v)
     m = int(round((v - h) * 60))
+    if m >= 60:          # 8.999 → 8:60 要进位成 9:00
+        h += 1
+        m -= 60
     return f"{h}:{m:02d}"
 
 
@@ -352,7 +362,11 @@ def next_course(courses, now=None):
         if not c:
             continue
         delta = (c["day"] - d) * 24 + (c["start"] - h)
-        if -0.5 <= delta <= 24 * 7:
+        end_delta = (c["day"] - d) * 24 + (c["end"] - h)
+        # 已经下课的课不是「下一节」；正在上的课（end_delta > 0）仍返回
+        if end_delta <= 0:
+            continue
+        if delta <= 24 * 7:
             upcoming.append((delta, c))
     if not upcoming:
         return None

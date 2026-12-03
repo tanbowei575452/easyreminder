@@ -3,8 +3,8 @@
 # PyInstaller 版本资源：让 exe 在「属性 → 详细信息」里显示产品信息。
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(3, 8, 0, 0),
-    prodvers=(3, 8, 0, 0),
+    filevers=(3, 9, 0, 0),
+    prodvers=(3, 9, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -18,13 +18,13 @@ VSVersionInfo(
         StringTable(
           '080404b0',
           [StringStruct('CompanyName', '轻记'),
-           StringStruct('FileDescription', '轻记 v3.8 · 事项提醒 + 桌宠 + 课表 + AI'),
-           StringStruct('FileVersion', '3.8.0.0'),
+           StringStruct('FileDescription', '轻记 v3.9 · 事项提醒 + 桌宠 + 课表 + AI'),
+           StringStruct('FileVersion', '3.9.0.0'),
            StringStruct('InternalName', 'QingJi'),
            StringStruct('LegalCopyright', 'Copyright (C) 2026 轻记'),
            StringStruct('OriginalFilename', '轻记.exe'),
            StringStruct('ProductName', '轻记'),
-           StringStruct('ProductVersion', '3.8.0.0')])
+           StringStruct('ProductVersion', '3.9.0.0')])
       ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])
   ]

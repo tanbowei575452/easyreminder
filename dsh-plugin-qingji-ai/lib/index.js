@@ -178,9 +178,10 @@ async function complete(ctx, config, llmMessages, extra) {
   const options = { provider, model, messages: llmMessages, purpose: "qingji-gateway" };
   if (extra && extra.maxTokens) options.maxTokens = Number(extra.maxTokens);
   else if (config.maxTokens) options.maxTokens = Number(config.maxTokens);
-  const temperature =
+  const rawTemperature =
     extra && extra.temperature != null ? Number(extra.temperature) : config.temperature != null ? Number(config.temperature) : 0.3;
-  options.temperature = temperature;
+  // 非数字会变成 NaN 直接把底层模型调用打挂，统一回落到 0.3
+  options.temperature = Number.isFinite(rawTemperature) ? rawTemperature : 0.3;
 
   const stream = collectStream();
   for await (const chunk of ctx.llm.stream(options)) stream.push(chunk);
@@ -341,8 +342,8 @@ export function apply(ctx, rawConfig) {
 
   const server = http.createServer(route);
 
-  // 写 bridge 文件（port + token + url），供轻记侧发现
-  if (bridge) {
+  function writeBridge() {
+    if (!bridge) return;
     try {
       const dir = path.dirname(bridge);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -357,13 +358,30 @@ export function apply(ctx, rawConfig) {
     }
   }
 
+  function removeBridge() {
+    if (!bridge) return;
+    try {
+      if (fs.existsSync(bridge)) fs.unlinkSync(bridge);
+    } catch {
+      /* ignore */
+    }
+  }
+
   return ctx.effect(() => {
     server.on("error", (e) => {
       const code = e && e.code;
-      if (code === "EADDRINUSE") warn(`端口 ${port} 被占用，网关未启动；请在 config.port 换端口`);
-      else warn("HTTP 服务错误：", e && e.message);
+      if (code === "EADDRINUSE") {
+        // 端口被占用时网关没起来，必须删掉旧 bridge，
+        // 否则轻记会以为已经连上，请求全打到别的进程上。
+        warn(`端口 ${port} 被占用，网关未启动；请在 config.port 换端口`);
+        removeBridge();
+      } else {
+        warn("HTTP 服务错误：", e && e.message);
+      }
     });
     server.listen(port, host, () => {
+      // 必须在 listen 成功之后再写 bridge，端口失败时不能留下「已连通」假象
+      writeBridge();
       log(`轻记 AI 网关已启动：${url}（Bearer token 已就绪${bridge ? "，bridge 文件已写" : ""}）`);
     });
     return () => {

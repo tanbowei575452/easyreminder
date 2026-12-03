@@ -72,6 +72,9 @@ def data_candidates():
     if sys.platform.startswith("win"):
         la = os.environ.get("LOCALAPPDATA") or str(home / "AppData" / "Local")
         cands += [
+            # 主程序在只读目录安装时会退到这里（main.py._pick_data_dir）
+            Path(la) / "轻记" / "data" / "qingji_data.json",
+            Path(la) / "轻记" / ".qingji_data" / "qingji_data.json",
             Path(la) / "Programs" / "轻记" / ".qingji_data" / "qingji_data.json",
             Path(la) / "Programs" / "Easyreminder" / ".qingji_data" / "qingji_data.json",
             home / "AppData" / "Local" / "Programs" / "轻记" / ".qingji_data" / "qingji_data.json",

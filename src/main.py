@@ -542,6 +542,9 @@ def play_chime(times=2):
         pass
 
 
+AUMID_REGISTERED = {"done": False}
+
+
 def _register_aumid():
     """给系统通知注册一个「轻记」的应用身份，通知才会显示成轻记而不是 PowerShell。"""
     key = r"Software\Classes\AppUserModelId" + "\\" + AUMID
@@ -596,6 +599,13 @@ def system_toast(title, body):
     """弹一条 Windows 通知（后台跑一段固定 PowerShell，不装任何依赖）。"""
     def _run():
         try:
+            if not AUMID_REGISTERED["done"]:
+                # 首次弹通知前注册 AppUserModelId，否则通知会显示成 PowerShell
+                AUMID_REGISTERED["done"] = True
+                try:
+                    _register_aumid()
+                except Exception:
+                    pass
             import subprocess
             path = Path(DATA_DIR) / "qingji_toast.ps1"
             try:
@@ -1105,10 +1115,17 @@ def _pick_data_dir() -> Path:
     4. 当前工作目录 / 临时目录 —— 最后的兜底，保证不会因为路径不可写而崩。
     """
     candidates = []
+    # Flet 在安卓/iOS 上给的私有目录是最可靠的位置，必须优先于 CWD 便携目录，
+    # 否则手机端会写进不可持久化的当前目录，卸载/清缓存就丢数据。
     for env_name in ("FLET_APP_STORAGE_DATA", "FLET_APP_STORAGE_CACHE"):
         v = os.environ.get(env_name)
-        if v:
-            candidates.append(Path(v))
+        if not v:
+            continue
+        d = Path(v)
+        if env_name == "FLET_APP_STORAGE_DATA" and _probe_writable(d):
+            print(f"[轻记] 数据目录（应用私有）: {d}")
+            return d
+        candidates.append(d)
 
     # 打包版：数据优先放 exe 同级的 .qingji_data（整个文件夹拷走，数据跟着走）；
     # 源码运行：沿用当前工作目录，保持开发时行为不变。
@@ -1401,6 +1418,7 @@ def today_dow():
 
 
 def add_duration(date_str, num, unit):
+    import calendar as _cal
     y, m, d = map(int, date_str.split("-"))
     if unit == "day":
         t = time.mktime((y, m, d, 0, 0, 0, 0, 0, -1)) + num * 86400
@@ -1410,9 +1428,12 @@ def add_duration(date_str, num, unit):
         m2 = m + num
         y2 = y + (m2 - 1) // 12
         m2 = (m2 - 1) % 12 + 1
-        return f"{y2}-{m2:02d}-{d:02d}"
+        # 月末要夹取，否则 1-31 加一个月会得到不存在的 2-31
+        d2 = min(d, _cal.monthrange(y2, m2)[1])
+        return f"{y2}-{m2:02d}-{d2:02d}"
     if unit == "year":
-        return f"{y + num}-{m:02d}-{d:02d}"
+        d2 = min(d, _cal.monthrange(y + num, m)[1])
+        return f"{y + num}-{m:02d}-{d2:02d}"
     if unit == "hour":
         return add_duration(date_str, max(1, num // 24), "day")
     return date_str
@@ -1445,6 +1466,10 @@ def parse_remind(s):
             dt = dt.replace(year=now.year)
         elif fmt == "%H:%M":
             dt = now.replace(hour=dt.hour, minute=dt.minute, second=0, microsecond=0)
+            # 只写时间的提醒：今天这个点已经过了就顺延到明天，
+            # 否则保存即过期，永远不触发。
+            if dt <= now:
+                dt += timedelta(days=1)
         return dt
     return None
 
@@ -1593,10 +1618,15 @@ class AppState:
         }
 
     def from_dict(self, d):
-        if not d:
+        if not isinstance(d, dict):
             return
-        self.items = d.get("items", [])
-        self.trash = d.get("trash", [])[:TRASH_LIMIT]
+        # 手改/第三方写入的数据可能不是列表或含非 dict 元素，先过滤再落内存
+        _items = d.get("items")
+        self.items = ([x for x in _items if isinstance(x, dict)]
+                      if isinstance(_items, list) else [])
+        _trash = d.get("trash")
+        self.trash = ([x for x in _trash if isinstance(x, dict)]
+                      if isinstance(_trash, list) else [])[:TRASH_LIMIT]
         # 旧数据迁移：补上重要/紧急字段；修正历史被误永久完成的习惯/约束
         for it in self.items + self.trash:
             it.setdefault("important", True)
@@ -1648,9 +1678,24 @@ class AppState:
         self.font_path = str(d.get("font_path", "") or "")
         self.font_name = str(d.get("font_name", "") or "")
         self.my_mascots = []
-        # 旧自定义主题全部清除，外观页只展示 A/B/C 三套新方案
+        # 自定义主题：旧实现每次启动都清空，导致保存的主题重启即丢，与 to_dict 不一致。
+        # 这里恢复并做结构清洗，不合法条目丢弃，避免坏数据把外观页拖崩。
         self.my_themes = []
-        self.active_theme_id = ""
+        for t in (d.get("my_themes") or []):
+            if not isinstance(t, dict):
+                continue
+            name = str(t.get("name") or "").strip()
+            if not name:
+                continue
+            item = dict(t)
+            item["name"] = name[:24]
+            item["id"] = str(item.get("id") or "").strip()
+            if not item["id"]:
+                item["id"] = f"t{int(time.time() * 1000)}{random.randint(1000, 9999)}"
+            self.my_themes.append(item)
+        _atid = str(d.get("active_theme_id") or "").strip()
+        self.active_theme_id = _atid if any(
+            str(t.get("id")) == _atid for t in self.my_themes) else ""
         for attr, key in (("popup_accent", "popup_accent"),
                           ("popup_bg", "popup_bg"),
                           ("bubble_accent", "bubble_accent"),
@@ -2322,7 +2367,13 @@ def main(page: ft.Page):
 
     def fire_reminder(item, when):
         bubble_state["open"] = True
-        bubble_state["until"] = time.time() + 65
+        # 浮窗停留时间可配到 120 秒，忙碌窗口必须覆盖它，
+        # 否则旧浮窗还在、新提醒就被判重复而吞掉。
+        try:
+            _keep = int(getattr(state, "bubble_keep", 60) or 60)
+        except Exception:
+            _keep = 60
+        bubble_state["until"] = time.time() + max(65, _keep + 5)
         show_bubble(item.get("title", ""), when,
                     mascot_path(state.mascot), item.get("id", ""),
                     accent=BUBBLE_CFG.get("accent") or UI["primary"])
@@ -3689,6 +3740,7 @@ def main(page: ft.Page):
             border_color="#E8EFEB", focused_border_color=UI["primary"])
         result_box = ft.Column(spacing=3, width=INNER_W - 60)
         chosen = set()
+        sides = {}   # 应用名 -> white/black，AI 推荐自带的分组
 
         def do_recommend(e=None):
             g = (fld.value or "").strip()
@@ -3708,8 +3760,10 @@ def main(page: ft.Page):
                     safe_update()
                     return
                 chosen.clear()
+                sides.clear()
                 for item in apps:
                     nm = item["name"]
+                    sides[nm] = item.get("side", "white")
                     cb = ft.Checkbox(
                         label=f"{nm} · {item.get('why', '')}", value=True, scale=0.78,
                         on_change=lambda ev, _n=nm: (
@@ -3726,12 +3780,22 @@ def main(page: ft.Page):
                 show_toast("AI 推荐启动失败")
 
         def do_add(e=None):
-            picked = [n for n in chosen if any(
-                c.label and c.label.startswith(n + " · ") for c in result_box.controls)]
+            # chosen 里就是当前勾选项；不要再遍历 controls 去读 c.label——
+            # 其中混有 ft.Text，没有 label 属性，会直接 AttributeError。
+            picked = list(chosen)
             if not picked:
                 show_toast("先让 AI 推荐，再勾选要加的应用")
                 return
-            got = _app_add_many(kind, picked, tip_prefix="AI：")
+            # AI 的 side 要各归各位：白名单建议进白名单，黑名单建议进黑名单，
+            # 不能一律加到打开面板时选的那一侧。
+            groups = {"white": [], "black": []}
+            for n in picked:
+                groups["black" if sides.get(n) == "black" else "white"].append(n)
+            got = False
+            if groups["white"]:
+                got = bool(_app_add_many("white", groups["white"], tip_prefix="AI：")) or got
+            if groups["black"]:
+                got = bool(_app_add_many("black", groups["black"], tip_prefix="AI：")) or got
             if got:
                 close_sheet()
 
@@ -6986,11 +7050,17 @@ def main(page: ft.Page):
             f_title.value = item.get("title", "")
             f_reminder.value = item.get("reminderTime", "")
             f_num.value = str(item.get("durationNum", 1))
-            ra = item.get("remindAt") or ""
+            ra = str(item.get("remindAt") or "").strip()
             if ra:
-                parts = ra.split(" ")
-                f_rdate.value = parts[0] if len(parts) > 1 else ""
-                f_rtime.value = parts[1] if len(parts) > 1 else ""
+                parts = ra.split()
+                if len(parts) >= 2:
+                    f_rdate.value = parts[0]
+                    f_rtime.value = " ".join(parts[1:])
+                else:
+                    # 只存了时间（HH:MM）时别把日期和时间都置空，
+                    # 日期留空，保存时按今天/明天补齐。
+                    f_rdate.value = ""
+                    f_rtime.value = parts[0]
         else:
             # 新建时日期默认今天，用户只要补个时间；时间留空就按 9:00 算
             f_rdate.value = datetime.now().strftime("%Y-%m-%d")
@@ -7658,6 +7728,20 @@ def main(page: ft.Page):
             print(f"调整主界面尺寸失败: {e}")
 
     def pick_font(k):
+        if k == "custom":
+            # 自定义字体不在预设表里，之前直接取 FONT_PRESETS["custom"] 会 KeyError
+            if not state.font_path:
+                show_toast("先点「加载字体文件」选一个 ttf / otf")
+                return
+            state.font = "custom"
+            state.save()
+            register_custom_font()
+            rebuild_all()
+            refresh_appearance()
+            show_toast(f"字体：{state.font_name or '自定义字体'}")
+            return
+        if k not in FONT_PRESETS:
+            return
         state.font = k
         state.save()
         rebuild_all()
@@ -8578,22 +8662,29 @@ def main(page: ft.Page):
         f_ai_model.on_blur = _save_ai_cfg
 
         def _toggle_ai_supervise(e):
-            state.ai_supervise = bool(e.control.value)
-            if state.ai_supervise and not _ai.is_configured(state):
+            want = bool(e.control.value)
+            if want and not _ai.is_configured(state):
+                # 必须把内存态也回滚并落盘，否则界面关了、重启又偷偷打开
+                state.ai_supervise = False
                 e.control.value = False
+                state.save()
                 show_toast("请先在下面填 API Key")
             else:
+                state.ai_supervise = want
                 state.save()
-                show_toast("AI 监督已开启" if state.ai_supervise else "AI 监督已关闭")
+                show_toast("AI 监督已开启" if want else "AI 监督已关闭")
 
         def _toggle_ai_review(e):
-            state.ai_review = bool(e.control.value)
-            if state.ai_review and not _ai.is_configured(state):
+            want = bool(e.control.value)
+            if want and not _ai.is_configured(state):
+                state.ai_review = False
                 e.control.value = False
+                state.save()
                 show_toast("请先在下面填 API Key")
             else:
+                state.ai_review = want
                 state.save()
-                show_toast("AI 复盘已开启" if state.ai_review else "AI 复盘已关闭")
+                show_toast("AI 复盘已开启" if want else "AI 复盘已关闭")
 
         return ft.Column([
             label("提醒"),

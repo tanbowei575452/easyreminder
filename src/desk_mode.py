@@ -93,7 +93,8 @@ def data_dir():
         pass
     env = os.environ.get("LOCALAPPDATA")
     if env:
-        p = Path(env) / "轻记" / ".qingji_data"
+        # 与 main.py._pick_data_dir() 的只读目录兜底保持一致
+        p = Path(env) / "轻记" / "data"
         p.mkdir(parents=True, exist_ok=True)
         return p
     return local
@@ -434,8 +435,8 @@ def load_qingji_items():
         return []
     today = _dt.date.today()
     items = []
-    for x in d.get("items", []):
-        if x.get("done") or not isinstance(x, dict):
+    for x in (d.get("items") or []):
+        if not isinstance(x, dict) or x.get("done"):
             continue
         raw = str(x.get("remindAt") or x.get("dueAt") or x.get("deadline") or "")
         day = None

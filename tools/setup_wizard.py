@@ -20,7 +20,7 @@ from pathlib import Path
 APP = "轻记"
 EXE = "轻记.exe"
 REG_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\QingJi"
-PRODUCT_VERSION = "3.8.0"
+PRODUCT_VERSION = "3.9.0"
 
 
 def payload_path():
@@ -91,7 +91,7 @@ def read_reg():
         return {}
 
 
-def write_reg(target_dir):
+def write_reg(target_dir, uninstall_exe=None):
     import winreg
     try:
         key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, REG_KEY)
@@ -100,8 +100,13 @@ def write_reg(target_dir):
         winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, str(Path(target_dir) / EXE))
         winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, str(target_dir))
         winreg.SetValueEx(key, "Publisher", 0, winreg.REG_SZ, APP)
+        # 卸载入口必须指向真实存在的文件：复制卸载器失败时退回主程序 exe，
+        # 否则「设置 → 应用」里的卸载项会指向一个不存在的 exe。
+        un = Path(uninstall_exe) if uninstall_exe else Path(target_dir) / EXE
+        if not un.exists():
+            un = Path(target_dir) / EXE
         winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ,
-                          f'"{Path(target_dir) / "卸载轻记.exe"}" --uninstall')
+                          f'"{un}" --uninstall')
         winreg.CloseKey(key)
     except Exception:
         pass
@@ -124,21 +129,33 @@ def install(target_dir, desktop, startmenu, log):
     try:
         target.mkdir(parents=True, exist_ok=True)
         log(f"解压到：{target}")
+        target_resolved = target.resolve()
         with zipfile.ZipFile(src) as z:
             bad = z.testzip()
             if bad:
                 return False, f"安装包损坏：{bad}"
+            # 防 zip-slip：即使 payload.zip 被替换，也不能把文件写到安装目录之外
+            for name in z.namelist():
+                dest = (target / name).resolve()
+                try:
+                    dest.relative_to(target_resolved)
+                except ValueError:
+                    return False, f"安装包包含非法路径：{name}"
             z.extractall(target)
     except Exception as e:
         return False, f"解压失败：{e}"
 
-    # 把安装器自身复制一份进安装目录，作为固定卸载入口
+    # 把安装器自身复制一份进安装目录，作为固定卸载入口；
+    # 复制失败时写注册表要退回真实存在的 exe，不能指向不存在的文件。
+    uninstaller_exe = target / "卸载轻记.exe"
     try:
         uninstaller = Path(sys.executable).resolve()
         if uninstaller.exists():
-            shutil.copy2(uninstaller, target / "卸载轻记.exe")
-    except Exception:
-        pass
+            shutil.copy2(uninstaller, uninstaller_exe)
+    except Exception as e:
+        log(f"卸载器复制失败：{e}")
+    if not uninstaller_exe.exists():
+        uninstaller_exe = target / EXE
 
     made = []
     try:
@@ -155,7 +172,7 @@ def install(target_dir, desktop, startmenu, log):
     except Exception as e:
         log(f"快捷方式创建异常：{e}")
 
-    write_reg(target)
+    write_reg(target, uninstaller_exe)
     return True, f"安装完成：{target}\n快捷方式 {len(made)} 个\n可从「设置 → 应用」或安装目录的「卸载轻记.exe」卸载。"
 
 
