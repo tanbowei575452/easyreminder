@@ -9,8 +9,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const tmp = path.join(os.tmpdir(), `qingji-mcp-test-${Date.now()}.json`);
 fs.writeFileSync(tmp, JSON.stringify({
   items: [], trash: [], tags: [], courses: [], focus_records: [],
-  theme: 'sakura', mascot: 'ely_01', focus_min: 25,
-  my_themes: [{ id: 'theme_test', name: '测试主题', mascot: 'mono_01' }],
+  theme: 'paper_ink', mascot: 'ely_01', focus_min: 25,
+  my_themes: [{ id: 'theme_test', name: '测试主题', mascot: 'ely_01' }],
 }, null, 2));
 
 const transport = new StdioClientTransport({
@@ -130,11 +130,11 @@ try {
 
   console.log('\n[7] 设置');
   const s = await call('qingji_get_settings');
-  assert(s.settings.theme === 'sakura' && s.settings.mascot === 'ely_01', '读取设置');
+  assert(s.settings.theme === 'paper_ink' && s.settings.mascot === 'ely_01', '读取设置');
   assert(s.myThemes.length === 1 && s.myThemes[0].id === 'theme_test', '读取我的主题列表');
-  await call('qingji_update_settings', { settings: { theme: 'mint', focus_min: 30 } });
+  await call('qingji_update_settings', { settings: { theme: 'cloud_desk', focus_min: 30 } });
   const s2 = await call('qingji_get_settings');
-  assert(s2.settings.theme === 'mint' && s2.settings.focus_min === 30, '修改设置');
+  assert(s2.settings.theme === 'cloud_desk' && s2.settings.focus_min === 30, '修改设置');
   await call('qingji_update_settings', { settings: {
     active_theme_id: 'theme_test', popup_accent: '#112233', popup_title: '已归档',
     bubble_accent: '#445566', disconnect_on_focus_done: true,
@@ -152,7 +152,7 @@ try {
   assert(!fs.existsSync(tmp + '.dsh-tmp'), '无临时文件残留');
   assert(fs.existsSync(tmp + '.dsh-bak'), '备份文件已生成');
   const persisted = JSON.parse(fs.readFileSync(tmp, 'utf8'));
-  assert(persisted.items.length === 3 && persisted.theme === 'mint', '数据已落盘');
+  assert(persisted.items.length === 3 && persisted.theme === 'cloud_desk', '数据已落盘');
 
   pass = 1;
   console.log('\n=== 全部自测通过 ===');

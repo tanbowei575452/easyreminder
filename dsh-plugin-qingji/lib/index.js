@@ -588,7 +588,7 @@ const SETTING_FIELDS = [
   // v2.21+ 专注完成自动断网
   'disconnect_on_focus_done',
 ];
-const VALID_THEMES = ['mono', 'honey', 'mint', 'sky', 'sakura', 'sunset', 'lavender', 'forest'];
+const VALID_THEMES = ['paper_ink', 'cloud_desk', 'cream_note'];
 server.tool(
   'qingji_get_settings',
   '查看轻记的设置（主题/字体/吉祥物/专注时长/目标/提醒开关等）。出于安全，API Key 不会返回明文，只显示是否已配置。',
@@ -614,7 +614,7 @@ server.tool(
 
 server.tool(
   'qingji_update_settings',
-  '修改轻记设置。可改字段：theme主题 font字体 mascot吉祥物 ui_size界面大小 focus_min专注分钟 break_min休息分钟 focus_goal专注目标 remind_front前台提醒 sys_toast系统通知 killfeed击杀提示 bubble_pos气泡位置 bubble_size气泡大小 grid_cols列数，以及 custom_color自定义主色/active_theme_id我的主题ID/popup_accent完成弹窗色/popup_title完成弹窗文案/popup_bg完成弹窗底色/bubble_accent提示浮窗色/bubble_bg提示浮窗底色/disconnect_on_focus_done专注完成自动断网。可用主题：mono honey mint sky sakura sunset lavender forest。active_theme_id 需先由 qingji_get_settings 的 myThemes 获取。其他字段不动。',
+  '修改轻记设置。可改字段：theme主题 font字体 mascot吉祥物 ui_size界面大小 focus_min专注分钟 break_min休息分钟 focus_goal专注目标 remind_front前台提醒 sys_toast系统通知 killfeed击杀提示 bubble_pos气泡位置 bubble_size气泡大小 grid_cols列数，以及 custom_color自定义主色/active_theme_id我的主题ID/popup_accent完成弹窗色/popup_title完成弹窗文案/popup_bg完成弹窗底色/bubble_accent提示浮窗色/bubble_bg提示浮窗底色/disconnect_on_focus_done专注完成自动断网。可用主题：paper_ink（A 宣纸清单） cloud_desk（B 云朵工作台） cream_note（C 奶油手账）。旧主题已删除，桌宠只保留爱莉希雅与奶龙，默认不显示。active_theme_id 需先由 qingji_get_settings 的 myThemes 获取。其他字段不动。',
   {
     settings: z.record(z.union([z.string(), z.number(), z.boolean()]))
       .describe('要修改的设置项，键名见描述，值为字符串/数字/布尔'),

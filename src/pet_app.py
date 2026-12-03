@@ -55,14 +55,12 @@ def _assets_dir():
 
 ASSETS = _assets_dir()
 
-MONO_KEYS = ["mono_01", "mono_02", "mono_03", "mono_04", "mono_05"]
-MASCOTS = MONO_KEYS + ["normal", "happy", "heart", "box", "sleep", "run",
+MASCOTS = ["normal", "happy", "heart", "box", "sleep", "run",
            "pat", "sad", "angry", "cry",
            "ely_01", "ely_02", "ely_03", "ely_04", "ely_05", "ely_06",
            "ely_07", "ely_08", "ely_09", "ely_10", "ely_11", "ely_12",
            "ely_13", "ely_14", "ely_15", "ely_16", "ely_17"]
-LABELS = {"mono_01": "小墨·发呆", "mono_02": "小墨·眨眼", "mono_03": "小墨·开心",
-          "mono_04": "小墨·比心", "mono_05": "小墨·打盹",
+LABELS = {
           "normal": "平常", "happy": "开心", "heart": "比心", "box": "探头",
           "sleep": "打盹", "run": "冲冲", "pat": "拍拍", "sad": "委屈",
           "angry": "生气", "cry": "哭哭",
@@ -81,13 +79,6 @@ ELY_FLASH_MAP = {
     "sleep": "ely_15", "yawn": "ely_15", "spin": "ely_17",
     "jump": "ely_17", "sad": "ely_16", "angry": "ely_13",
     "cry": "ely_16",
-}
-MONO_FLASH_MAP = {
-    "heart": "mono_04", "love": "mono_04", "pat": "mono_03",
-    "happy": "mono_03", "surprise": "mono_02", "normal": "mono_01",
-    "sleep": "mono_05", "yawn": "mono_05", "spin": "mono_03",
-    "jump": "mono_03", "sad": "mono_01", "angry": "mono_01",
-    "cry": "mono_01",
 }
 
 # 爱莉希雅素材文件名映射：ely_XX → 实际文件名（不含扩展名）
@@ -237,7 +228,7 @@ def save_state(st):
 
 # 新增字段的默认值：老状态文件缺这些键时用这里补齐，不改 load/save 结构
 PET_DEFAULTS = {
-    "mascot": "mono_01",
+    "mascot": "ely_01",
     "topmost": True,
     "x": None,          # None 表示交给启动时的屏幕计算
     "y": None,
@@ -613,8 +604,6 @@ def render_pet(mascot, done=0, total=0, accent=(63, 201, 160), hint="",
     # ── 普通 PNG 静态图 ──
     canvas = Image.new("RGBA", (w * SCALE, h * SCALE), (0, 0, 0, 0))
     mpath = Path(custom) if custom and Path(custom).exists() else ASSETS / f"{mascot}.png"
-    if not mpath.exists() and mascot in MONO_KEYS:
-        mpath = ASSETS / "mono" / f"{mascot}.png"
     try:
         m = Image.open(mpath).convert("RGBA")
         target_h = (h - 10) * SCALE
@@ -853,10 +842,10 @@ def main():
     st = load_state()
     for _k, _v in PET_DEFAULTS.items():
         st.setdefault(_k, _v)
-    mascot_name = st.get("mascot", "mono_01")
-    # 奶龙为第二套内置方案；只有完全未知的形象才回落到默认爱莉希雅
+    mascot_name = st.get("mascot", "ely_01")
+    # 只保留爱莉希雅与奶龙；旧小墨形象回落到爱莉希雅挥手
     if mascot_name not in MASCOTS:
-        mascot_name = "mono_01"
+        mascot_name = "ely_01"
     st["mascot"] = mascot_name
     topmost = bool(st.get("topmost", True))
     ai_enabled = bool(st.get("ai_enabled", True))
@@ -1079,9 +1068,7 @@ def main():
     def flash(key, text="", hold=2600):
         """临时切表情（+可选气泡），到点自动恢复用户选定的形象。"""
         # 爱莉希雅形象下，交互反馈映射到对应爱莉希雅，避免闪回奶龙图片
-        if mascot_name in MONO_KEYS and key in MONO_FLASH_MAP:
-            key = MONO_FLASH_MAP[key]
-        elif mascot_name.startswith("ely_") and key in ELY_FLASH_MAP:
+        if mascot_name.startswith("ely_") and key in ELY_FLASH_MAP:
             key = ELY_FLASH_MAP[key]
         face["key"] = key if key in MASCOTS else None
         face["until"] = time.time() + hold / 1000.0
@@ -1816,45 +1803,25 @@ def main():
 
     # ---------------- 标准化右键菜单 ----------------
     def build_rows():
+        # 右键只保留桌宠关键功能；透明度/缩放/置顶/音量/待机等设置项
+        # 已移到主界面「设置 → 桌面桌宠」。
         lv = level_of(st.get("exp", 0))
         rows = [
-            ("item", f"Lv.{lv} {LEVEL_TITLES.get(lv, '')} · 成长", growth_info),
+            ("item", f"Lv.{lv} {LEVEL_TITLES.get(lv, '')} · 好感 {st.get('love', 0)}♥", growth_info),
+            ("sep", "", None),
             ("item", "👋 摸头", single_click),
             ("item", "投喂小零食", feed),
             ("item", "表演一段舞蹈", do_trick),
-            ("item", "星光许愿（深夜）", wish),
+            ("item", "问问小轻", chat_show),
             ("sep", "", None),
             ("item", "今日待办", show_card),
             ("item", "快速完成下一件", complete_next_task),
-            ("item", "任务统计", task_stats),
             ("item", "打开轻记", open_main),
-            ("item", "问问小轻", chat_show),
             ("sep", "", None),
             ("item", "显示桌宠" if st.get("hidden") else "隐藏桌宠", toggle_hidden),
-            ("item", "关闭鼠标穿透" if st.get("clickthrough") else "鼠标穿透：开", toggle_click),
-            ("item", f"透明度 {int(st.get('alpha', 100))}%", alpha_dialog),
-            ("item", f"音量 {int(st.get('volume', 60))}%" + ("" if st.get("sound", True) else " · 静音"), volume_dialog),
-            ("item", "关闭音效" if st.get("sound", True) else "开启音效", toggle_sound),
-            ("sep", "", None),
-            ("item", "放大 ＋", lambda: zoom_by(10)),
-            ("item", "缩小 －", lambda: zoom_by(-10)),
-            ("item", "重置位置", reset_pos),
-            ("item", "配饰：摘/围巾/帽", toggle_accessory),
-            ("sep", "", None),
             ("item", "换一只形象", cycle),
-            ("item", "上传形象…", upload_mascot),
         ]
-        if st.get("custom_mascot"):
-            rows.append(("item", "恢复默认形象", restore_mascot))
         rows += [
-            ("sep", "", None),
-            ("item", "置顶开关", toggle_top),
-            ("item", "溜达：关" if not st.get("roam", True) else "溜达：开", toggle_roam),
-            ("item", "时间提醒：关" if not st.get("time_tips", True) else "时间提醒：开", toggle_time_tips),
-            ("item", "设置 API Key", ask_key),
-            ("item", "关闭 AI 问答" if ai_enabled else "开启 AI 问答", toggle_ai),
-            ("item", "任务陪伴：关" if not st.get("task_link", True) else "任务陪伴：开", toggle_task_link),
-            ("item", "待机小动作：关" if not st.get("idle_motion", True) else "待机小动作：开", toggle_idle_motion),
             ("sep", "", None),
             ("danger", "退出桌宠", quit_app),
         ]

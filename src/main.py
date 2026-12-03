@@ -1,8 +1,9 @@
+# -*- coding: utf-8 -*-
 """
 轻记 · 事项提醒（Python + Flet 0.24.1）
 运行：python main.py
 """
-# 先做子进程分发（--pet / --bubble），再导入 flet：
+# 先做子进程分发（--pet / --bubble / --desk），再导入 flet：
 # flet 包很重，放前面会让桌宠子进程白等十几秒，甚至看起来像"没反应"。
 import os
 import sys
@@ -142,6 +143,30 @@ def _dispatch_subprocess():
         except Exception as ex:
             _log_dispatch_error("--guard crashed", ex)
             sys.exit(0)
+    if args[0] == "--desk":
+        # 桌面整理模式：DeskBox 启发的桌面格子/自动整理，独立进程运行
+        try:
+            import desk_mode
+            sys.exit(desk_mode.main())
+        except ModuleNotFoundError as ex:
+            # 打包版最容易踩的坑：tkinter / Tcl-Tk 没被 PyInstaller 收进来。
+            # 与其静默退出让用户以为「点了没反应」，不如弹一个能看懂的原生提示。
+            _log_dispatch_error("--desk missing module (tkinter?)", ex)
+            try:
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(
+                    None,
+                    "桌面整理需要 tkinter 运行时，但当前安装包缺少它。\n\n"
+                    "请重新运行打包（已修复 spec 里的 tkinter 声明），\n"
+                    "或直接用源码启动：python src/desk_mode.py",
+                    "轻记 · 桌面整理", 0x10)
+            except Exception:
+                pass
+            sys.exit(0)
+        except Exception as ex:
+            _log_dispatch_error("--desk crashed", ex)
+            traceback.print_exc()
+            sys.exit(0)
 
 
 _dispatch_subprocess()
@@ -273,22 +298,18 @@ CUSTOM_FONT_DIR = None        # 运行时确定：DATA_DIR / "fonts"
 def mascot_path(name="normal"):
     """返回吉祥物图片路径（内置优先，其次用户上传的）；找不到就 None。
 
-    支持三种路径：
-    1. assets/mascot/<name>.png（奶龙静态图，主界面用）
-    2. assets/mascot/mono/<name>.png（默认黑白小墨）
-    3. assets/mascot/elysian/<name>.png / <文件名>.gif（爱莉希雅）
-    4. 用户上传的自定义形象（CUSTOM_MASCOT_DIR）
+    只支持两套内置方案：
+    1. assets/mascot/<name>.png（奶龙静态图）
+    2. assets/mascot/elysian/<name>.png / <文件名>.gif（爱莉希雅）
     """
+    if not name:
+        return None
     try:
         # 先找普通 PNG/JPG
         for ext in (".png", ".jpg", ".jpeg"):
             p = MASCOT_DIR / f"{name}{ext}"
             if p.exists():
                 return str(p)
-        # 默认黑白小墨：assets/mascot/mono/mono_XX.png
-        mono = MASCOT_DIR / "mono" / f"{name}.png"
-        if mono.exists():
-            return str(mono)
         # 爱莉希雅：主界面优先用 ASCII 命名的静态首帧（Flet 渲染稳定），
         # 桌宠独立进程仍用 elysian 子目录里的 GIF 逐帧播放。
         if name in ELYSIAN_FILE_MAP:
@@ -300,30 +321,20 @@ def mascot_path(name="normal"):
                 p = MASCOT_DIR / "elysian" / f"{real_name}{ext}"
                 if p.exists():
                     return str(p)
-        # 最后找用户上传的自定义形象
-        if CUSTOM_MASCOT_DIR:
-            for ext in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
-                q = Path(CUSTOM_MASCOT_DIR) / f"{name}{ext}"
-                if q.exists():
-                    return str(q)
     except Exception:
         pass
     return None
 
 
-# 三套内置桌宠方案：小墨（默认黑白）/ 爱莉希雅 / 奶龙
-MONO_KEYS = ["mono_01", "mono_02", "mono_03", "mono_04", "mono_05"]
+# 桌宠方案：只保留爱莉希雅与奶龙；默认不显示，由用户主动选择
 NAILONG_KEYS = ["normal", "happy", "heart", "box", "sleep", "run",
                 "pat", "sad", "angry", "cry"]
-MASCOT_NAMES = MONO_KEYS + [
+ELYSIAN_KEYS = [
     "ely_01", "ely_02", "ely_03", "ely_04", "ely_05", "ely_06",
     "ely_07", "ely_08", "ely_09", "ely_10", "ely_11", "ely_12",
     "ely_13", "ely_14", "ely_15", "ely_16", "ely_17",
-] + NAILONG_KEYS
-MONO_LABELS = {
-    "mono_01": "小墨·发呆", "mono_02": "小墨·眨眼", "mono_03": "小墨·开心",
-    "mono_04": "小墨·比心", "mono_05": "小墨·打盹",
-}
+]
+MASCOT_NAMES = ELYSIAN_KEYS + NAILONG_KEYS
 NAILONG_LABELS = {
     "normal": "平常", "happy": "开心", "heart": "比心", "box": "探头",
     "sleep": "打盹", "run": "冲冲", "pat": "拍拍", "sad": "委屈",
@@ -338,7 +349,6 @@ MASCOT_LABELS.update({
     "ely_13": "鼓脸小脾气", "ely_14": "害羞捂脸", "ely_15": "抱花小憩",
     "ely_16": "委屈泪汪汪", "ely_17": "轻舞欢呼",
 })
-MASCOT_LABELS.update(MONO_LABELS)
 ELYSIAN_PREFIXES = tuple(f"ely_{i:02d}" for i in range(1, 18))
 
 # 当前形象为爱莉希雅时，互动反馈的奶龙表情 → 对应爱莉希雅表情
@@ -358,15 +368,6 @@ NAILONG_REACT_MAP = {
     "sleep": "sleep", "yawn": "sleep", "spin": "run",
     "jump": "run", "sad": "sad", "angry": "angry",
     "cry": "cry",
-}
-
-# 小墨方案：互动反馈映射到自己的 5 款表情，绝不闪回别的桌宠
-MONO_REACT_MAP = {
-    "heart": "mono_04", "love": "mono_04", "pat": "mono_03",
-    "happy": "mono_03", "surprise": "mono_02", "normal": "mono_01",
-    "sleep": "mono_05", "yawn": "mono_05", "spin": "mono_03",
-    "jump": "mono_03", "sad": "mono_01", "angry": "mono_01",
-    "cry": "mono_01",
 }
 
 # 爱莉希雅素材文件名映射：ely_XX → 实际文件名（不含扩展名）
@@ -423,36 +424,32 @@ def mascot_b64(path):
     return _MASCOT_B64[key] or None
 
 
-# 皮肤预设 = 配色 + 字体 + 吉祥物 的打包
+# 快捷皮肤：三套新方案，用户可另外单独选爱莉希雅或奶龙桌宠
 SKINS = {
-    "mint":   {"name": "薄荷清爽", "theme": "mint",     "font": "system", "mascot": "ely_03"},
-    "sakura": {"name": "樱花少女", "theme": "sakura",   "font": "kaiti",  "mascot": "ely_01"},
-    "night":  {"name": "夜空静谧", "theme": "lavender", "font": "yahei",  "mascot": "ely_15"},
-    "cream":  {"name": "奶油暖阳", "theme": "sunset",   "font": "simsun", "mascot": "ely_14"},
-    "forest": {"name": "森林散步", "theme": "forest",   "font": "simhei", "mascot": "ely_17"},
-    "sky":    {"name": "晴空蓝调", "theme": "sky",      "font": "yahei",  "mascot": "ely_01"},
+    "paper_ink":  {"name": "宣纸清单", "theme": "paper_ink",  "font": "system", "mascot": ""},
+    "cloud_desk": {"name": "云朵工作台", "theme": "cloud_desk", "font": "system", "mascot": ""},
+    "cream_note": {"name": "奶油手账", "theme": "cream_note", "font": "system", "mascot": ""},
 }
 
-# 完整主题 = 配色 + 字体 + 桌宠形象 + 提示浮窗 + 完成弹窗
-# 外观页顶部三张大卡就是这三套，默认「黑白简约」。
+# 完整主题 = 配色 + 字体 + 提示浮窗 + 完成弹窗；不再自动指定桌宠
 THEME_BUNDLES = {
-    "mono_bw": {
-        "name": "黑白简约", "desc": "小墨 · 安静专注", "theme": "mono",
-        "mascot": "mono_01", "font": "system",
-        "popup_accent": "#2B2B2B", "popup_title": "TASK DONE · 完成",
-        "bubble_accent": "#2B2B2B",
+    "paper_ink": {
+        "name": "A 宣纸清单", "desc": "暖纸白 · 苔绿焦点", "theme": "paper_ink",
+        "mascot": "", "font": "system",
+        "popup_accent": "#5B7566", "popup_title": "任务完成",
+        "bubble_accent": "#5B7566",
     },
-    "fairy": {
-        "name": "粉色妖精小姐", "desc": "爱莉希雅 · 甜美", "theme": "sakura",
-        "mascot": "ely_01", "font": "kaiti",
-        "popup_accent": "#D6839F", "popup_title": "TASK ELIMINATED · 完成",
-        "bubble_accent": "#EE93B1",
+    "cloud_desk": {
+        "name": "B 云朵工作台", "desc": "云朵白 · 系统蓝", "theme": "cloud_desk",
+        "mascot": "", "font": "system",
+        "popup_accent": "#2563A6", "popup_title": "任务完成",
+        "bubble_accent": "#2563A6",
     },
-    "sunny": {
-        "name": "黄色暖阳", "desc": "小奶龙 · 元气", "theme": "honey",
-        "mascot": "normal", "font": "yahei",
-        "popup_accent": "#EDA31A", "popup_title": "TASK ELIMINATED · 完成",
-        "bubble_accent": "#EDA31A",
+    "cream_note": {
+        "name": "C 奶油手账", "desc": "奶油白 · 低饱和粉", "theme": "cream_note",
+        "mascot": "", "font": "system",
+        "popup_accent": "#C46B6B", "popup_title": "任务完成",
+        "bubble_accent": "#C46B6B",
     },
 }
 
@@ -548,7 +545,7 @@ def play_chime(times=2):
 def _register_aumid():
     """给系统通知注册一个「轻记」的应用身份，通知才会显示成轻记而不是 PowerShell。"""
     key = r"Software\Classes\AppUserModelId" + "\\" + AUMID
-    icon = mascot_path("ely_01") or str(MASCOT_DIR / "elysian" / "elysian.png")
+    icon = str(_assets_dir() / "icon.png")
     try:
         import winreg
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
@@ -891,14 +888,24 @@ def set_system_toast(on):
 
 
 THEMES = {
-    "mono":     {"name": "经典黑白", "primary": "#2B2B2B", "primary2": "#767676", "bg": "#FAFAFA", "accent": "#2B2B2B", "accent_soft": "#EFEFEF", "deep": "#1A1A1A"},
-    "honey":    {"name": "奶龙黄", "primary": "#EDA31A", "primary2": "#FFC94D", "bg": "#FFFBF1", "accent": "#EDA31A", "accent_soft": "#FFF3D9", "deep": "#B67608"},
-    "mint":     {"name": "薄荷绿", "primary": "#34B892", "primary2": "#7FD0B2", "bg": "#F2FAF6", "accent": "#34B892", "accent_soft": "#E4F5EE", "deep": "#228F6E"},
-    "sky":      {"name": "天空蓝", "primary": "#5C90C9", "primary2": "#93BBE6", "bg": "#F3F8FD", "accent": "#5C90C9", "accent_soft": "#E8F1FA", "deep": "#3E6FA5"},
-    "sakura":   {"name": "樱花粉", "primary": "#D6839F", "primary2": "#EFB3C7", "bg": "#FDF5F7", "accent": "#D6839F", "accent_soft": "#FBEFF3", "deep": "#B46580"},
-    "sunset":   {"name": "暖阳橙", "primary": "#D69057", "primary2": "#EFBC91", "bg": "#FDF8F2", "accent": "#D69057", "accent_soft": "#FAF0E5", "deep": "#B6733E"},
-    "lavender": {"name": "薰衣草", "primary": "#9580C6", "primary2": "#BEADE9", "bg": "#F8F6FD", "accent": "#9580C6", "accent_soft": "#F0EBFA", "deep": "#7863A8"},
-    "forest":   {"name": "森林绿", "primary": "#57AC7C", "primary2": "#94D0AC", "bg": "#F4FAF6", "accent": "#57AC7C", "accent_soft": "#E7F4EC", "deep": "#3E8A62"},
+    "paper_ink": {
+        "name": "A 宣纸清单", "primary": "#5B7566", "primary2": "#8FA798",
+        "bg": "#F7F6F2", "accent": "#5B7566", "accent_soft": "#E7EDE8",
+        "deep": "#315340", "text": "#252521", "text_sub": "#75736B",
+        "text_faint": "#8C8A82", "divider": "#E4E1D7", "card": "#FFFFFF",
+    },
+    "cloud_desk": {
+        "name": "B 云朵工作台", "primary": "#2563A6", "primary2": "#85B7EB",
+        "bg": "#F5F7FA", "accent": "#2563A6", "accent_soft": "#E7F0FA",
+        "deep": "#185FA5", "text": "#1F2937", "text_sub": "#6B7280",
+        "text_faint": "#9AA3AF", "divider": "#D8DFE8", "card": "#FFFFFF",
+    },
+    "cream_note": {
+        "name": "C 奶油手账", "primary": "#C46B6B", "primary2": "#D9A666",
+        "bg": "#FFF9F0", "accent": "#C46B6B", "accent_soft": "#F8E8E2",
+        "deep": "#9A554F", "text": "#3B2F28", "text_sub": "#8A7B6F",
+        "text_faint": "#A89A8C", "divider": "#ECE0D2", "card": "#FFFFFF",
+    },
 }
 
 TYPES = {
@@ -1447,15 +1454,15 @@ class AppState:
         self.items = []
         self.trash = []
         self.tags = []
-        self.theme = "mono"
-        self.theme_migrated = True  # 全新数据无需迁移旧薄荷绿主题
-        self.mono_mascot_migrated = False  # 一次性迁移：黑白主题默认换小墨
-        self.theme_before_nailong = None  # 切到奶龙前用的主题，切回爱莉希雅时还原
-        self.custom_color_before_nailong = ""  # 连同自定义主色一起记住，切回时还原
-        self.active_theme_before_nailong = ""  # 切奶龙前激活的自定义主题，切回时还原
+        self.theme = "paper_ink"
+        self.theme_migrated = True
+        self.mono_mascot_migrated = False  # 兼容旧字段，不再参与迁移
+        self.theme_before_nailong = None  # 兼容旧字段：主题与桌宠已解耦
+        self.custom_color_before_nailong = ""
+        self.active_theme_before_nailong = ""
         self.btn_colors = dict(DEFAULT_BTN_COLORS)
         self.font = "system"
-        self.mascot = "mono_01"   # 默认黑白简约主题的小墨桌宠
+        self.mascot = ""          # 默认不显示桌宠，用户自己选爱莉或奶龙
         self.remind_front = True
         self.sys_toast = True
         self.bubble_pos = "br"
@@ -1476,13 +1483,15 @@ class AppState:
         self.bubble_accent = ""
         self.bubble_bg = ""
         self.mascot_pos = "br"
-        self.mascot_hidden = False
+        self.mascot_hidden = True
         self.mascot_love = 0
         self.pet_mode = False   # 默认从主界面启动；桌面桌宠由用户主动拉起（独立奶龙进程）
         self.onboarded = False
         self.pet_x = -1
         self.pet_y = -1
         self.ui_size = "m"
+        # 按钮/胶囊字号档位：s=0.92 / m=1.0（默认）/ l=1.12 / xl=1.24
+        self.btn_scale = "m"
         self.grid_cols = 1
         self.last_quadrant = ""   # 上次放大的象限（今日页优先展示），空=用宫格
         self.portrait = False     # 竖屏贴边模式（像 QQ 贴左边、鼠标靠近滑出）
@@ -1554,6 +1563,7 @@ class AppState:
             "pet_x": self.pet_x,
             "pet_y": self.pet_y,
             "ui_size": self.ui_size,
+            "btn_scale": self.btn_scale,
             "grid_cols": self.grid_cols,
             "last_quadrant": self.last_quadrant,
             "portrait": self.portrait,
@@ -1596,27 +1606,15 @@ class AppState:
                 it["done"] = False
                 it.pop("doneAt", None)
         self.tags = d.get("tags", [])
-        self.theme = d.get("theme", "mono")
-        # 产品默认由薄荷绿改为经典黑白：只对“从未迁移过”的旧数据迁移一次。
-        # theme_migrated 标记随数据保存，之后用户主动选的薄荷绿会被保留，
-        # 不会被每次启动都改回 mono。
-        if not d.get("theme_migrated") and self.theme == "mint":
-            self.theme = "mono"
+        # v3.4 起只保留 A/B/C 三套新主题；旧主题一律迁移到宣纸清单。
+        _raw_theme = d.get("theme", "paper_ink")
+        self.theme = _raw_theme if _raw_theme in THEMES else "paper_ink"
         self.theme_migrated = True
-        # 一次性迁移：黑白主题原来没有桌宠，现在默认配小墨
-        self.mono_mascot_migrated = bool(d.get("mono_mascot_migrated", False))
+        self.mono_mascot_migrated = False
         self._mono_migrated_now = False
-        if (not self.mono_mascot_migrated and self.theme == "mono"
-                and d.get("mascot", "") == "ely_01"):
-            self.mono_mascot_migrated = True
-            self._mono_migrated_now = True
-        _prev_theme = d.get("theme_before_nailong")
-        self.theme_before_nailong = (
-            _prev_theme if _prev_theme in THEMES and _prev_theme != "honey" else None)
-        _prev_color = str(d.get("custom_color_before_nailong", "") or "").strip()
-        self.custom_color_before_nailong = _prev_color if _is_hex(_prev_color) else ""
-        self.active_theme_before_nailong = str(
-            d.get("active_theme_before_nailong", "") or "")
+        self.theme_before_nailong = None
+        self.custom_color_before_nailong = ""
+        self.active_theme_before_nailong = ""
         bc = d.get("btn_colors") or {}
         self.btn_colors = dict(DEFAULT_BTN_COLORS)
         self.btn_colors.update(bc)
@@ -1624,21 +1622,9 @@ class AppState:
         if f not in FONT_PRESETS:
             f = "system"
         self.font = f
-        m = d.get("mascot", "mono_01")
-        if getattr(self, "_mono_migrated_now", False) and m == "ely_01":
-            m = "mono_01"   # 黑白主题从"无桌宠"升级为默认小墨
-        # 三套内置方案：小墨 / 爱莉希雅 / 奶龙；用户上传的形象也算合法
-        known_mascots = set(MASCOT_NAMES)
-        for mm in (d.get("my_mascots") or []):
-            if isinstance(mm, dict) and mm.get("name"):
-                known_mascots.add(mm["name"])
-        # 自定义主题里保存的形象也必须算合法，否则应用自定义主题后重启会重置成小墨
-        for tt in (d.get("my_themes") or []):
-            if isinstance(tt, dict) and tt.get("mascot"):
-                known_mascots.add(tt["mascot"])
-        if m not in known_mascots:
-            m = "mono_01"
-        self.mascot = m
+        m = d.get("mascot", "")
+        # 只保留爱莉希雅与奶龙；旧的小墨/自定义形象一律视为未选择。
+        self.mascot = m if isinstance(m, str) and m in MASCOT_NAMES else ""
         self.remind_front = bool(d.get("remind_front", True))
         self.sys_toast = bool(d.get("sys_toast", True))
         self.bubble_pos = d.get("bubble_pos", "br") if d.get("bubble_pos") in (
@@ -1657,25 +1643,14 @@ class AppState:
             v = str(keys.get(k, "") or "").strip().lower()
             if v and len(v) <= 24 and all(c.isalnum() or c == "+" for c in v):
                 self.bubble_keys[k] = v
-        # 自定义外观：主色、字体文件、上传的吉祥物、主界面尺寸
-        c = str(d.get("custom_color", "") or "").strip()
-        self.custom_color = c if _is_hex(c) else ""
+        # 旧自定义主色属于旧主题体系，统一清掉
+        self.custom_color = ""
         self.font_path = str(d.get("font_path", "") or "")
         self.font_name = str(d.get("font_name", "") or "")
-        self.my_mascots = [m for m in (d.get("my_mascots") or [])
-                           if isinstance(m, dict) and m.get("name")]
-        # 自定义主题：只认合法记录，避免坏数据把外观页弄崩
-        self.my_themes = [
-            t for t in (d.get("my_themes") or [])
-            if isinstance(t, dict) and t.get("id") and t.get("name")
-        ][:30]
-        _active_id = str(d.get("active_theme_id", "") or "")
-        # 指向已删除/坏掉的主题时直接解除，避免外观页高亮错项且自定义样式拿不到
-        self.active_theme_id = (
-            _active_id if any(t.get("id") == _active_id for t in self.my_themes) else "")
-        if self.active_theme_before_nailong and not any(
-                t.get("id") == self.active_theme_before_nailong for t in self.my_themes):
-            self.active_theme_before_nailong = ""
+        self.my_mascots = []
+        # 旧自定义主题全部清除，外观页只展示 A/B/C 三套新方案
+        self.my_themes = []
+        self.active_theme_id = ""
         for attr, key in (("popup_accent", "popup_accent"),
                           ("popup_bg", "popup_bg"),
                           ("bubble_accent", "bubble_accent"),
@@ -1685,7 +1660,7 @@ class AppState:
         self.popup_title = str(d.get("popup_title", "") or "")[:24]
         self.mascot_pos = d.get("mascot_pos", "br") if d.get("mascot_pos") in (
             "br", "bl", "tr", "tl") else "br"
-        self.mascot_hidden = bool(d.get("mascot_hidden", False))
+        self.mascot_hidden = True if not self.mascot else bool(d.get("mascot_hidden", False))
         self.pet_mode = False   # 桌宠已独立成 pet_app.py，主界面不再进桌宠视图
         self.onboarded = bool(d.get("onboarded", False))
         try:
@@ -1699,6 +1674,8 @@ class AppState:
             self.mascot_love = 0
         self.ui_size = d.get("ui_size", "m") if d.get("ui_size") in (
             "s", "m", "l") else "m"
+        _bs = str(d.get("btn_scale", "m") or "m")
+        self.btn_scale = _bs if _bs in BTN_SCALE_PRESETS else "m"
         gc = d.get("grid_cols", 1)
         try:
             gc = int(gc)
@@ -1763,16 +1740,7 @@ class AppState:
         except Exception:
             self.courses = []
         self.schedule_term = str(d.get("schedule_term") or "")
-        # 只负责「从奶龙切回」的还原，不在加载时强行把奶龙改回奶龙黄：
-        # 用户在奶龙形象下手动选的配色必须能保留，否则每次重启都被改回黄色。
-        if (self.mascot not in NAILONG_KEYS and self.theme == "honey"
-              and self.theme_before_nailong):
-            self.theme = self.theme_before_nailong
-            self.custom_color = self.custom_color_before_nailong
-            self.active_theme_id = getattr(self, "active_theme_before_nailong", "")
-            self.theme_before_nailong = None
-            self.custom_color_before_nailong = ""
-            self.active_theme_before_nailong = ""
+        # 主题与桌宠完全解耦：不再因为奶龙形象偷偷改回旧主题
 
     def save(self):
         save_state(self.to_dict())
@@ -1788,6 +1756,12 @@ class AppState:
 # UI_SCALE：全屏/大窗口时整体等比放大字号与按钮。620 宽的设计稿为 1.0，
 # 小窗完全不变；窗口越大放大越多（上限 1.8，避免控件溢出）。
 UI_SCALE = 1.0
+
+# 按钮/胶囊字号额外缩放：用户在「设置 → 界面 → 按钮字号」里可以调。
+# 单独一个字典是为了让闭包里的 btxt() 能实时读到最新值，不用 global。
+BTN_SCALE_REF = {"v": 1.0}
+BTN_SCALE_PRESETS = {"s": 0.92, "m": 1.0, "l": 1.12, "xl": 1.24}
+BTN_SCALE_LABELS = {"s": "小", "m": "标准", "l": "大", "xl": "特大"}
 
 def sc(v):
     """按当前 UI 缩放系数换算尺寸（像素）。UI_SCALE=1 时原样返回。"""
@@ -2022,6 +1996,9 @@ def main(page: ft.Page):
     file_existed = DATA_FILE.exists()
     if loaded:
         state.from_dict(loaded)
+    # 按钮字号档位生效（默认 m=1.0）
+    BTN_SCALE_REF["v"] = BTN_SCALE_PRESETS.get(
+        getattr(state, "btn_scale", "m"), 1.0)
     # 回收站自动过期清理：启动时按 deletedAt 清掉超过 30 天的项
     try:
         if purge_expired_trash(state.trash):
@@ -2087,7 +2064,7 @@ def main(page: ft.Page):
         return None
 
     def apply_theme():
-        t = THEMES.get(state.theme, THEMES["mono"])
+        t = THEMES.get(state.theme, THEMES["paper_ink"])
         ct = active_theme()
         if ct:
             # 自定义主题：主色 / 底色 / 深色都取自用户保存的方案
@@ -2114,17 +2091,19 @@ def main(page: ft.Page):
             UI["primary_deep"] = t.get("deep", t["primary"])
             UI["bg2"] = t["accent_soft"]
             UI["bg"] = t.get("bg", "#FFFFFF")
-        # 面板底色：黑白主题保持纯白，彩色主题用很浅的主题底色
-        UI["card"] = "#FFFFFF" if state.theme == "mono" else _mix_white(UI["bg"], 0.55)
+        # 新美术规则：面层统一纯白，文字使用主题令牌；大面积渐变取消
+        UI["bg2"] = UI["bg"]
+        UI["card"] = t.get("card", "#FFFFFF")
+        UI["text"] = t.get("text", "#252521")
+        UI["text_sub"] = t.get("text_sub", "#75736B")
+        UI["text_faint"] = t.get("text_faint", "#8C8A82")
+        UI["divider"] = t.get("divider", "#E4E1D7")
         page.bgcolor = UI["bg"]
         # 外层渐变和抽屉是常驻控件，必须同步改，不能只靠 rebuild_all()
         root = visual_hosts.get("root")
         if root is not None:
             root.bgcolor = UI["bg"]
-            root.gradient = ft.LinearGradient(
-                begin=ft.alignment.top_left, end=ft.alignment.bottom_right,
-                colors=[UI["bg"], UI["bg2"], UI["primary_soft"]],
-            )
+            root.gradient = None
         sheet = visual_hosts.get("sheet")
         if sheet is not None:
             sheet.bgcolor = UI["card"]
@@ -2161,43 +2140,7 @@ def main(page: ft.Page):
             _clear_visual_overrides()
 
     def _sync_theme_for_mascot(k):
-        """奶龙方案 ↔ 奶龙黄主题联动。
-
-        切到奶龙形象时自动换成奶龙黄；切回爱莉希雅/自定义形象时，
-        还原进入奶龙前用的主题。返回是否真的改动了主题。
-        """
-        if k in NAILONG_KEYS:
-            if state.theme != "honey":
-                if not getattr(state, "theme_before_nailong", None):
-                    state.theme_before_nailong = state.theme
-                    state.custom_color_before_nailong = getattr(state, "custom_color", "") or ""
-                    state.active_theme_before_nailong = getattr(state, "active_theme_id", "")
-                state.theme = "honey"
-                state.custom_color = ""  # 自定义色会盖掉黄色，先让位
-                state.active_theme_id = ""  # 奶龙黄优先于自定义主题
-                # 弹窗也要跟着奶龙黄，不能留着上一套主题的粉色/灰白
-                _apply_theme_visuals(THEME_BUNDLES["sunny"])
-                return True
-        else:
-            if state.theme == "honey" and getattr(state, "theme_before_nailong", None):
-                state.theme = state.theme_before_nailong
-                state.theme_before_nailong = None
-                state.custom_color = getattr(state, "custom_color_before_nailong", "") or ""
-                state.custom_color_before_nailong = ""
-                state.active_theme_id = getattr(state, "active_theme_before_nailong", "")
-                state.active_theme_before_nailong = ""
-                _restore_theme_visuals()
-                return True
-            # 旧数据/一键主题可能没有记住进入奶龙前的主题：换回时至少别卡在奶龙黄
-            if state.theme == "honey":
-                if k in MONO_KEYS:
-                    state.theme = "mono"
-                elif k in ELYSIAN_FILE_MAP:
-                    state.theme = "sakura"
-                else:
-                    state.theme = "mono"
-                _clear_visual_overrides()
-                return True
+        """主题与桌宠彻底解耦：换形象不再偷偷改配色。"""
         return False
 
     def sync_visuals():
@@ -2256,11 +2199,22 @@ def main(page: ft.Page):
             pass
 
     # 全局字号缩放：默认版式偏紧凑清爽（1.0=原大小）。所有 txt() 与提示统一缩小。
-    FONT_SCALE = 0.9
+    FONT_SCALE = 1.0
 
     def txt(value, size=12, color=None, weight=None, **kw):
         # 全屏/大窗口时按 UI_SCALE 等比放大，小窗（620）保持 1.0 不变。
         return ft.Text(value, size=round(size * FONT_SCALE * UI_SCALE, 1),
+                       color=color or UI["text"], weight=weight,
+                       font_family=ff(), **kw)
+
+    def btxt(value, size=10.5, color=None, weight=None, **kw):
+        """按钮 / 胶囊上的文字：在全局字号之上再乘一个可调的「按钮字号」系数。
+
+        之前 chip() 写死 size=10.5 + W_500，导致所有按钮都偏大偏粗、
+        用户在外观页怎么调都没反应。现在统一走这里。
+        """
+        return ft.Text(value,
+                       size=round(size * FONT_SCALE * UI_SCALE * BTN_SCALE_REF["v"], 1),
                        color=color or UI["text"], weight=weight,
                        font_family=ff(), **kw)
 
@@ -2741,6 +2695,15 @@ def main(page: ft.Page):
         except Exception as ex:
             print(f"窗口事件处理失败: {ex}")
 
+    # Flet 0.24 双重回调机制：page.window.on_event 处理渲染端事件，
+    # page.on_close 是 Python 侧的关闭回调。两者必须都拦截，否则原生 X
+    # 可能在渲染端直接退出而绕过托盘逻辑，导致进程残留。
+    def _on_page_close(e):
+        if not refs.get("force_quit"):
+            win_close()
+
+    page.on_close = _on_page_close
+
     def tray_show(icon=None, item=None):
         """托盘双击：把主窗口叫回来。竖屏收起时先滑出，否则窗口在屏幕外看不见。"""
         try:
@@ -2773,6 +2736,28 @@ def main(page: ft.Page):
             pass
         _really_close()
 
+    def launch_desk_mode(icon=None, item=None):
+        """拉起桌面整理独立进程（与桌宠同模式：脱离进程树、无黑框）。"""
+        try:
+            import subprocess
+            if getattr(sys, "frozen", False):
+                cmd = [sys.executable, "--desk"]
+            else:
+                pyw = Path(sys.executable).with_name("pythonw.exe")
+                runner = str(pyw if pyw.exists() else Path(sys.executable))
+                cmd = [runner, str(Path(__file__).resolve().parent / "desk_mode.py")]
+            base = (Path(sys.executable).parent if getattr(sys, "frozen", False)
+                    else Path(__file__).resolve().parent.parent)
+            flags = getattr(subprocess, "DETACHED_PROCESS", 0)
+            subprocess.Popen(cmd, cwd=str(base), close_fds=True, creationflags=flags)
+            show_toast("桌面整理已启动（F7 显示/隐藏，Ctrl+Alt+S 整理）")
+        except Exception as e:
+            print(f"[轻记] 启动桌面整理失败: {e}")
+            try:
+                show_toast("桌面整理启动失败，请检查日志")
+            except Exception:
+                pass
+
     def start_tray():
         try:
             import threading
@@ -2781,7 +2766,7 @@ def main(page: ft.Page):
         except Exception as e:
             print(f"[轻记] 托盘不可用（未装 pystray）：{e}")
             return
-        _ico = mascot_path(state.mascot) or mascot_path("ely_01")
+        _ico = mascot_path(state.mascot) or str(_assets_dir() / "icon.png")
         icon_path = Path(_ico) if _ico else (Path(MASCOT_DIR) / "elysian" / "ely_01.png")
 
         def build_icon():
@@ -2795,6 +2780,7 @@ def main(page: ft.Page):
 
         _menu_items = [
             pystray.MenuItem("打开轻记", tray_show, default=True),
+            pystray.MenuItem("桌面整理（DeskBox 风格）", launch_desk_mode),
             pystray.MenuItem("置顶显示 / 取消", toggle_pin),
             pystray.MenuItem("关闭窗口后仍在托盘提醒", None, enabled=False),
         ]
@@ -2975,13 +2961,15 @@ def main(page: ft.Page):
                            lambda e: open_sheet("外观", build_appearance_body)),
                 strip_icon(ft.icons.DELETE_OUTLINE, "最近删除",
                            lambda e: open_sheet("最近删除", build_trash_body)),
+                strip_icon(ft.icons.GRID_VIEW, "桌面整理（DeskBox）",
+                           lambda e: launch_desk_mode()),
                 strip_icon(ft.icons.PETS, "切到桌宠", lambda e: push_to_pet()),
                 ft.Container(width=sc(4)),
                 strip_icon(ft.icons.AUTO_AWESOME, "AI 接入",
                            lambda e: open_ai_setup_panel()),
             ], spacing=sc(2)),
-            left=WIN_W - sc(12) - (sc(24) * 6 + sc(8)), top=(STRIP_H - sc(24)) // 2,
-            width=(sc(24) * 6 + sc(8)), height=sc(24),
+            left=WIN_W - sc(12) - (sc(24) * 7 + sc(8)), top=(STRIP_H - sc(24)) // 2,
+            width=(sc(24) * 7 + sc(8)), height=sc(24),
         )
         # 顶栏浅底：一层近乎透明的主色磨砂，和下方内容区拉开轻层级
         veil = ft.Container(
@@ -3081,7 +3069,7 @@ def main(page: ft.Page):
             vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
     def build_empty():
-        src = mascot_path(state.mascot) or mascot_path("ely_01")
+        src = mascot_path(state.mascot)
         pic = ft.Stack([
             ft.Container(width=96, height=96, border_radius=48,
                          bgcolor=a(UI["primary"], 0.08)),
@@ -3303,7 +3291,6 @@ def main(page: ft.Page):
                     padding=ft.padding.symmetric(horizontal=7, vertical=3),
                     bgcolor=a("#FFFFFF", 0.18) if is_completing else a(tag["color"], 0.12),
                     border_radius=9,
-                    constrained=True, max_width=sc(72),
                 ))
         row = ft.Container(
             content=ft.Row([
@@ -3370,7 +3357,7 @@ def main(page: ft.Page):
 
     def empty_hint(text):
         """统一空状态：吉祥物插画 + 主色柔光底座 + 分层引导文案。"""
-        ico = mascot_path(state.mascot) or mascot_path("ely_01")
+        ico = mascot_path(state.mascot)
         lines = str(text).split("\n")
         pic = ft.Stack([
             ft.Container(width=92, height=92, border_radius=46,
@@ -5832,25 +5819,25 @@ def main(page: ft.Page):
         return x, y
 
     def mascot_src_now():
-        """当前该显示哪张图：隐藏 > 逾期情绪 > 打盹 > 用户选的那张。"""
-        if state.mascot_hidden:
+        """当前该显示哪张图：无桌宠/隐藏 > 爱莉希雅待机情绪 > 用户选的那张。"""
+        if not state.mascot or state.mascot_hidden:
             return None
-        idle = time.time() - mascot_state.get("last_act", time.time())
-        # 内置形象只有爱莉希雅：情绪也只在爱莉希雅动作里切换
-        if mascot_state.get("sleeping") and idle > 480:
-            return mascot_path("ely_15") or mascot_path(state.mascot)
-        late = sum(1 for x in state.items
-                   if not x.get("done") and
-                   (parse_remind(x.get("remindAt")) or datetime.max) < datetime.now())
-        if late >= 2:
-            return mascot_path("ely_16") or mascot_path(state.mascot)
-        return mascot_path(state.mascot) or mascot_path("ely_01")
+        if state.mascot in ELYSIAN_FILE_MAP:
+            idle = time.time() - mascot_state.get("last_act", time.time())
+            if mascot_state.get("sleeping") and idle > 480:
+                return mascot_path("ely_15") or mascot_path(state.mascot)
+            late = sum(1 for x in state.items
+                       if not x.get("done") and
+                       (parse_remind(x.get("remindAt")) or datetime.max) < datetime.now())
+            if late >= 2:
+                return mascot_path("ely_16") or mascot_path(state.mascot)
+        return mascot_path(state.mascot)
 
     def mascot_visual(src):
         """桌宠视觉层：柔和主色底座 + 投影，把桌宠和界面融成一体。
         只负责长相，交互手势由外层 GestureDetector 原样承载。"""
         if not src:
-            return ft.Container()
+            return ft.Container(width=0, height=0, ignore_interactions=True)
         return ft.Stack([
             # 底部光晕/互动底座：吸收品牌主色，替代原先“贴上去”的悬浮感
             ft.Container(
@@ -5871,7 +5858,7 @@ def main(page: ft.Page):
             return
         x, y = mascot_xy()
         m.left, m.top = x, y
-        src = mascot_path(state.mascot) or mascot_path("ely_01")
+        src = mascot_src_now()
         m.visible = bool(src)
         m.content = ft.GestureDetector(content=mascot_visual(src))
         safe_update()
@@ -5948,9 +5935,7 @@ def main(page: ft.Page):
         if m is None:
             return
         # 三套方案各自的反馈表情映射，互动时绝不闪回别的桌宠
-        if state.mascot in MONO_KEYS and name in MONO_REACT_MAP:
-            name = MONO_REACT_MAP[name]
-        elif state.mascot in ELYSIAN_FILE_MAP and name in ELY_REACT_MAP:
+        if state.mascot in ELYSIAN_FILE_MAP and name in ELY_REACT_MAP:
             name = ELY_REACT_MAP[name]
         elif state.mascot in NAILONG_KEYS and name in NAILONG_REACT_MAP:
             name = NAILONG_REACT_MAP[name]
@@ -5967,7 +5952,7 @@ def main(page: ft.Page):
 
         async def back():
             await asyncio.sleep(secs)
-            base = mascot_path(state.mascot) or mascot_path("mono_01")
+            base = mascot_path(state.mascot)
             try:
                 m.content = mascot_visual(base)
                 refresh_mascot()   # 回到带交互手势的完整层
@@ -6005,11 +5990,7 @@ def main(page: ft.Page):
         mascot_next()
 
     def mascot_all_names():
-        names = list(MASCOT_NAMES)
-        for m in (state.my_mascots or []):
-            if m.get("name"):
-                names.append(m.get("name"))
-        return names
+        return list(MASCOT_NAMES)
 
     def mascot_next():
         """双击：在吉祥物里换一个。"""
@@ -6043,6 +6024,7 @@ def main(page: ft.Page):
         menu = refs.get("mascot_menu")
         if menu is not None:
             menu.visible = False
+            menu.ignore_interactions = True
             safe_update()
 
     def mascot_menu_open():
@@ -6053,6 +6035,7 @@ def main(page: ft.Page):
         menu.left = max(4, x - 96)
         menu.top = max(4, y - 120)
         menu.visible = True
+        menu.ignore_interactions = False  # 弹出后恢复可点
         safe_update()
 
     def mascot_menu_row(text, on_click):
@@ -6080,6 +6063,7 @@ def main(page: ft.Page):
             shadow=ft.BoxShadow(blur_radius=16, color=a(UI["shadow"], 0.18),
                                 offset=ft.Offset(0, 6)),
             visible=False,
+            ignore_interactions=True,  # 未弹出时不吞下层点击；弹出后由 mascot_menu_open 统一关闭该标记
         )
         refs["mascot_menu"] = menu
         return menu
@@ -6130,7 +6114,8 @@ def main(page: ft.Page):
                 mascot_state["sleeping"] = idle > 480
                 if was != mascot_state["sleeping"]:
                     refresh_mascot()
-                if time.time() - mascot_state.get("last_nudge", time.time()) > 2700:
+                if (state.mascot and not state.mascot_hidden and
+                        time.time() - mascot_state.get("last_nudge", time.time()) > 2700):
                     mascot_state["last_nudge"] = time.time()
                     mascot_talk("起来动动，坐太久啦")
                     play_chime(1)
@@ -6419,10 +6404,10 @@ def main(page: ft.Page):
             visible=pet["open"],
         )
 
-        src = mascot_path(state.mascot) or mascot_path("ely_01")
+        src = mascot_path(state.mascot)
         mascot = ft.GestureDetector(
             content=ft.Image(src=flet_src(src), width=96, height=118,
-                             fit=ft.ImageFit.CONTAIN) if src else ft.Container(),
+                             fit=ft.ImageFit.CONTAIN) if src else ft.Container(width=0, height=0),
             on_tap=lambda e: pet_toggle_panel(),
             on_double_tap=lambda e: exit_pet(),
             on_secondary_tap=lambda e: exit_pet(),
@@ -6626,12 +6611,12 @@ def main(page: ft.Page):
     count_row = ft.Row(spacing=6, wrap=True, width=SHEET_INNER_W)
     opt_host = ft.Container(visible=False)
 
-    def chip(label, active, color, on_click, w=None):
+    def chip(label, active, color, on_click, w=None, size=10.5):
+        # 字号走 btxt()：受「按钮字号」设置控制；默认常规字重，选中才加粗。
         return ft.Container(
-            content=ft.Text(label, size=10.5,
-                            color=color if active else UI["text_sub"],
-                            weight=ft.FontWeight.W_600 if active else ft.FontWeight.W_500,
-                            font_family=ff()),
+            content=btxt(label, size,
+                         color if active else UI["text_sub"],
+                         ft.FontWeight.W_600 if active else ft.FontWeight.W_400),
             padding=ft.padding.symmetric(horizontal=9, vertical=5),
             bgcolor=a(color, 0.13) if active else "#F5F8F6",
             border=ft.border.all(1, color if active else "#E8EFEB"),
@@ -6754,31 +6739,46 @@ def main(page: ft.Page):
         refresh_count()
 
         t = form["type"]
-        blocks = [label("名称"), f_title, ft.Container(height=8), label("类型"), type_row]
+        now = datetime.now()
+
+        def sec(title, hint=""):
+            """分区小标题：主色短竖条 + 标题 + 浅色提示，比裸文字更有层次。"""
+            return ft.Row([
+                ft.Container(width=3, height=12, border_radius=2, bgcolor=UI["primary"]),
+                ft.Container(width=7),
+                btxt(title, 10, UI["text"], ft.FontWeight.W_600),
+                ft.Container(width=6),
+                btxt(hint, 8.5, UI["text_faint"]),
+            ], spacing=0, width=SHEET_INNER_W,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+        def gap(h=10):
+            return ft.Container(height=h)
+
+        # ---------- 名称 ----------
+        blocks = [sec("要做什么"), gap(2), f_title]
+
+        # ---------- 类型 ----------
+        blocks += [gap(12), sec("类型"), gap(2), type_row]
 
         if t == "habit":
-            blocks += [ft.Container(height=8), label("每日提醒时间（可选）"), f_reminder]
+            blocks += [gap(12), sec("每天几点提醒", "留空则只打卡不提醒"), gap(2), f_reminder]
         elif t == "course":
-            blocks += [ft.Container(height=8), label("上课的星期"), weekday_row,
-                       ft.Container(height=8), label("上课时间（可选，到点提醒）"),
-                       f_reminder]
+            blocks += [gap(12), sec("星期"), gap(2), weekday_row,
+                       gap(12), sec("上课时间", "可选，到点提醒"), gap(2), f_reminder]
         elif t == "limit":
-            blocks += [ft.Container(height=8), label("周期"), period_row,
-                       ft.Container(height=8), label("这个周期最多几次"), count_row,
-                       ft.Container(height=8), label("每日打卡时间（可选）"), f_reminder]
+            blocks += [gap(12), sec("周期"), gap(2), period_row,
+                       gap(12), sec("这个周期最多几次"), gap(2), count_row,
+                       gap(12), sec("每天打卡时间", "可选"), gap(2), f_reminder]
         else:
-            now = datetime.now()
             blocks += [
-                ft.Container(height=8),
-                ft.Row([
-                    label("提醒"),
-                    ft.Container(width=6),
-                    txt(f"现在是 {now:%Y-%m-%d %H:%M}", 8.5, UI["text_faint"]),
-                ], spacing=0, width=SHEET_INNER_W),
-                ft.Row([f_rdate, ft.Container(width=6), f_rtime],
+                gap(12),
+                sec("什么时候提醒", f"现在 {now:%m-%d %H:%M}"),
+                gap(2),
+                ft.Row([f_rdate, ft.Container(width=8), f_rtime],
                        spacing=0, width=SHEET_INNER_W,
                        vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                ft.Container(height=5),
+                gap(8),
                 ft.Row([
                     chip("今天", False, UI["primary"],
                          lambda e: remind_quick("today")),
@@ -6788,7 +6788,7 @@ def main(page: ft.Page):
                          lambda e: remind_quick("hour")),
                     chip("不提醒", False, UI["text_faint"],
                          lambda e: remind_quick("clear")),
-                ], spacing=5, width=SHEET_INNER_W),
+                ], spacing=6, width=SHEET_INNER_W),
             ]
 
         def toggle_opt(e):
@@ -6808,20 +6808,21 @@ def main(page: ft.Page):
         for tg in state.tags:
             on = tg["id"] in form.get("tagIds", [])
             tag_picks.append(ft.Container(
-                content=txt(("✓ " if on else "") + tg["name"], 9.5,
-                            tg["color"] if on else UI["text_sub"],
-                            ft.FontWeight.W_600 if on else ft.FontWeight.W_400),
+                content=btxt(("✓ " if on else "") + tg["name"], 9.5,
+                             tg["color"] if on else UI["text_sub"],
+                             ft.FontWeight.W_600 if on else ft.FontWeight.W_400),
                 padding=ft.padding.symmetric(horizontal=10, vertical=5),
                 bgcolor=a(tg["color"], 0.12) if on else a("#FFFFFF", 0.01),
                 border=ft.border.all(1, a(tg["color"], 0.35) if on else a(UI["shadow"], 0.12)),
                 border_radius=12, on_click=lambda e, _t=tg["id"]: toggle_tag(_t), ink=True,
             ))
-        opt_blocks = [ft.Container(height=8), label("优先级"), prio_row]
+        opt_blocks = [sec("优先级"), gap(2), prio_row]
         if tag_picks:
-            opt_blocks += [ft.Container(height=10), label("标签（可多选）"),
-                           ft.Row(tag_picks, spacing=5, wrap=True, width=SHEET_INNER_W - 20)]
+            opt_blocks += [gap(12), sec("标签", "可多选"),
+                           gap(2), ft.Row(tag_picks, spacing=5, wrap=True,
+                                          width=SHEET_INNER_W - 20)]
         if t in ("anniversary", "contest"):
-            opt_blocks += [ft.Container(height=10), label("重复"),
+            opt_blocks += [gap(12), sec("重复"),
                            ft.Row([ft.Container(
                                content=ft.Row([
                                    ft.Icon(ft.icons.CHECK if form.get("repeatYearly")
@@ -6840,61 +6841,75 @@ def main(page: ft.Page):
                            )], spacing=5)]
 
         opt_host.visible = form["show_opt"]
-        opt_host.content = ft.Column(opt_blocks, spacing=6)
+        opt_host.content = ft.Column(opt_blocks, spacing=8)
 
+        # ---------- 可选设置折叠条 ----------
         blocks += [
-            ft.Container(height=10),
+            gap(14),
             ft.Container(
                 content=ft.Row([
-                    ft.Icon(ft.icons.TUNE, size=12, color=UI["text_faint"]),
-                    ft.Text("可选设置", size=10, color=UI["text_sub"], font_family=ff()),
+                    ft.Container(
+                        content=ft.Icon(ft.icons.TUNE, size=11, color=UI["primary"]),
+                        width=22, height=22, border_radius=11,
+                        bgcolor=a(UI["primary"], 0.10),
+                        alignment=ft.alignment.center),
+                    ft.Container(width=8),
+                    btxt("更多设置", 10, UI["text"]),
+                    btxt("优先级 · 标签", 8.5, UI["text_faint"]),
                     ft.Container(expand=True),
                     ft.Icon(ft.icons.EXPAND_LESS if form["show_opt"]
-                            else ft.icons.EXPAND_MORE, size=14, color=UI["text_faint"]),
-                ], spacing=6, width=SHEET_INNER_W - 20,
+                            else ft.icons.EXPAND_MORE, size=15,
+                            color=UI["text_faint"]),
+                ], spacing=0, width=SHEET_INNER_W - 24,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 padding=ft.padding.symmetric(horizontal=10, vertical=7),
                 width=SHEET_INNER_W,
-                bgcolor="#F7FAF8", border_radius=9,
+                bgcolor="#F7FAF8", border_radius=11,
+                border=ft.border.all(1, a(UI["shadow"], 0.05)),
                 on_click=toggle_opt, ink=True,
             ),
             opt_host,
-            ft.Container(height=14),
+            gap(16),
         ]
 
+        # ---------- 底部操作区 ----------
+        save_btn = ft.Container(
+            content=ft.Row([
+                ft.Icon(ft.icons.CHECK_ROUNDED, size=15, color="#FFFFFF"),
+                ft.Container(width=5),
+                btxt("保存", 11.5, "#FFFFFF", ft.FontWeight.W_600),
+            ], spacing=0, alignment=ft.MainAxisAlignment.CENTER),
+            height=42, border_radius=13, expand=True,
+            bgcolor=UI["primary"], alignment=ft.alignment.center,
+            shadow=ft.BoxShadow(blur_radius=12, color=a(UI["primary"], 0.30),
+                                offset=ft.Offset(0, 5)),
+            on_click=lambda e: save_form(), ink=True,
+        )
+        cancel_btn = ft.Container(
+            content=btxt("取消", 11, UI["text_sub"], ft.FontWeight.W_400),
+            height=42, border_radius=13, width=94,
+            bgcolor="#F2F5F3", alignment=ft.alignment.center,
+            on_click=lambda e: close_sheet(), ink=True,
+        )
         if form["id"]:
-            blocks.append(ft.Row([
-                ft.Container(
-                    content=ft.Row([
-                        ft.Icon(ft.icons.DELETE_OUTLINE, size=12, color="#D9636B"),
-                        ft.Text("删除", size=10.5, color="#D9636B", font_family=ff()),
-                    ], spacing=4, width=90),
-                    height=36, border_radius=11, expand=True,
-                    bgcolor="#FDF1F2", alignment=ft.alignment.center,
-                    on_click=lambda e: delete_item(), ink=True,
-                ),
-                ft.Container(width=8),
-                ft.Container(
-                    content=txt("保存", 11, "#FFFFFF", ft.FontWeight.W_600),
-                    height=36, border_radius=11, expand=True,
-                    bgcolor=UI["primary"], alignment=ft.alignment.center,
-                    shadow=ft.BoxShadow(blur_radius=10, color=a(UI["primary"], 0.32),
-                                        offset=ft.Offset(0, 4)),
-                    on_click=lambda e: save_form(), ink=True,
-                ),
-            ], spacing=0, width=SHEET_INNER_W))
+            del_btn = ft.Container(
+                content=ft.Row([
+                    ft.Icon(ft.icons.DELETE_OUTLINE, size=14, color="#D9636B"),
+                    ft.Container(width=4),
+                    btxt("删除", 10.5, "#D9636B", ft.FontWeight.W_400),
+                ], spacing=0, alignment=ft.MainAxisAlignment.CENTER),
+                height=42, border_radius=13, width=94,
+                bgcolor="#FDF1F2", alignment=ft.alignment.center,
+                on_click=lambda e: delete_item(), ink=True,
+            )
+            blocks.append(ft.Row([del_btn, ft.Container(width=8), save_btn],
+                                 spacing=0, width=SHEET_INNER_W))
         else:
-            blocks.append(ft.Container(
-                content=txt("保存", 11, "#FFFFFF", ft.FontWeight.W_600),
-                height=36, border_radius=11, bgcolor=UI["primary"],
-                width=SHEET_INNER_W, alignment=ft.alignment.center,
-                shadow=ft.BoxShadow(blur_radius=10, color=a(UI["primary"], 0.32),
-                                    offset=ft.Offset(0, 4)),
-                on_click=lambda e: save_form(), ink=True,
-            ))
-        blocks.append(ft.Container(height=6))
+            blocks.append(ft.Row([cancel_btn, ft.Container(width=8), save_btn],
+                                 spacing=0, width=SHEET_INNER_W))
+        blocks.append(gap(8))
 
-        return ft.Column(blocks, spacing=5, scroll=ft.ScrollMode.AUTO, expand=True,
+        return ft.Column(blocks, spacing=3, scroll=ft.ScrollMode.AUTO, expand=True,
                          width=SHEET_INNER_W)
 
     def rebuild_editor():
@@ -7088,7 +7103,7 @@ def main(page: ft.Page):
         safe_update()
 
     def skin_card(key, skin):
-        t = THEMES.get(skin["theme"], THEMES["mono"])
+        t = THEMES.get(skin["theme"], THEMES["paper_ink"])
         active = (state.theme == skin["theme"] and state.font == skin["font"]
                   and state.mascot == skin["mascot"])
         return ft.Container(
@@ -7113,9 +7128,10 @@ def main(page: ft.Page):
         active = state.font == k
         fam = FONT_PRESETS.get(k, {}).get("family")
         return ft.Container(
-            content=ft.Text(name, size=11, font_family=fam,
-                            color=UI["primary"] if active else UI["text"],
-                            weight=ft.FontWeight.W_600 if active else ft.FontWeight.W_400),
+            content=btxt(name, 11,
+                         UI["primary"] if active else UI["text"],
+                         ft.FontWeight.W_600 if active else ft.FontWeight.W_400,
+                         font_family=fam or ff()),
             padding=ft.padding.symmetric(horizontal=11, vertical=6),
             bgcolor=a(UI["primary"], 0.12) if active else "#F6F9F7",
             border=ft.border.all(1, UI["primary"] if active else "#E8EFEB"),
@@ -7141,16 +7157,15 @@ def main(page: ft.Page):
         )
 
     app_tab = {"v": "skin"}
-    # 吉祥物两级选择：先选方案（爱莉希雅/奶龙/我的），再选具体形象
-    mascot_group = {"v": None}   # None=显示方案入口；elysian/custom=方案详情
+    # 吉祥物两级选择：先选方案（爱莉希雅/奶龙/不显示），再选具体形象
+    mascot_group = {"v": None}   # None=显示方案入口；elysian/nailong=方案详情
 
     def app_tab_chip(key, name):
         active = app_tab["v"] == key
         return ft.Container(
-            content=ft.Text(name, size=10.5,
-                            color="#FFFFFF" if active else UI["text_sub"],
-                            weight=ft.FontWeight.W_600 if active else ft.FontWeight.W_400,
-                            font_family=ff()),
+            content=btxt(name, 10.5,
+                         "#FFFFFF" if active else UI["text_sub"],
+                         ft.FontWeight.W_600 if active else ft.FontWeight.W_400),
             padding=ft.padding.symmetric(horizontal=12, vertical=5),
             bgcolor=UI["primary"] if active else "#F5F8F6",
             border=ft.border.all(1, UI["primary"] if active else "#E8EFEB"),
@@ -7166,19 +7181,19 @@ def main(page: ft.Page):
     def _open_mascot_group(k):
         """吉祥物两级选择：进入某个方案 / 返回方案入口。"""
         mascot_group["v"] = k
-        if k == "mono" and state.mascot not in MONO_KEYS:
-            pick_mascot("mono_01")
-        elif k == "elysian" and state.mascot not in ELYSIAN_FILE_MAP:
+        if k == "elysian" and state.mascot not in ELYSIAN_FILE_MAP:
             pick_mascot("ely_01")
         elif k == "nailong" and state.mascot not in NAILONG_KEYS:
             pick_mascot("normal")
+        elif k == "none":
+            pick_mascot("")
         else:
             refresh_appearance()
 
-    def opt_chip(text, active, on_click, w=None):
+    def opt_chip(text, active, on_click, w=None, size=10.5):
         return ft.Container(
-            content=txt(text, 10.5, "#FFFFFF" if active else UI["text_sub"],
-                        ft.FontWeight.W_600 if active else ft.FontWeight.W_400),
+            content=btxt(text, size, "#FFFFFF" if active else UI["text_sub"],
+                         ft.FontWeight.W_600 if active else ft.FontWeight.W_400),
             padding=ft.padding.symmetric(horizontal=11, vertical=5),
             bgcolor=UI["primary"] if active else "#F6F9F7",
             border=ft.border.all(1, UI["primary"] if active else "#E8EFEB"),
@@ -7330,11 +7345,9 @@ def main(page: ft.Page):
             def _group_card(key, label, sub, preview):
                 active = group == key or (
                     group is None and (
-                        (key == "mono" and state.mascot in MONO_KEYS) or
+                        (key == "none" and not state.mascot) or
                         (key == "elysian" and state.mascot in _ely_keys) or
-                        (key == "nailong" and state.mascot in NAILONG_KEYS) or
-                        (key == "custom" and any(
-                            m.get("name") == state.mascot for m in _my))))
+                        (key == "nailong" and state.mascot in NAILONG_KEYS)))
                 src = mascot_path(preview)
                 return ft.Container(
                     content=ft.Column([
@@ -7356,31 +7369,27 @@ def main(page: ft.Page):
                 )
 
             if group is None:
-                # 第一级：三套内置方案（小墨 / 爱莉希雅 / 奶龙）+ 我的上传
+                # 第一级：不显示 / 爱莉希雅 / 奶龙
                 cards = [
-                    _group_card("mono", "小墨", "5 款黑白表情", "mono_01"),
+                    _group_card("none", "不显示", "默认无桌宠", ""),
                     _group_card("elysian", "爱莉希雅", "17 款动态", "ely_01"),
                     _group_card("nailong", "奶龙", "10 款表情", "normal"),
                 ]
-                if _my:
-                    cards.append(_group_card("custom", "我的", "上传形象",
-                                             _my[0].get("name")))
                 content = ft.Column([
                     txt("选一个桌宠方案", 10, UI["text_sub"]),
                     ft.Container(height=8),
                     ft.Row(cards, spacing=8, wrap=True, width=SHEET_INNER_W),
                     ft.Container(height=14),
-                    switch_row("显示在主界面", "藏起来的吉祥物也能在这里叫回来",
-                               not state.mascot_hidden,
-                               lambda e: mascot_hide(not e.control.value)),
+                    switch_row("显示在主界面", "选了爱莉或奶龙后，在这里开关",
+                               bool(state.mascot) and not state.mascot_hidden,
+                               lambda e: mascot_hide(not e.control.value)
+                               if state.mascot else show_toast("先选爱莉希雅或奶龙")),
                     ft.Container(height=6),
-                    txt("上传的图会存进数据目录，随皮肤一起记住", 8.5, UI["text_faint"]),
+                    txt("只保留爱莉希雅与奶龙两套桌宠，默认不显示", 8.5, UI["text_faint"]),
                 ], spacing=0, width=SHEET_INNER_W)
             else:
                 # 第二级：该方案下的具体形象动作
-                if group == "mono":
-                    keys = MONO_KEYS
-                elif group == "elysian":
+                if group == "elysian":
                     keys = _ely_keys
                 elif group == "nailong":
                     keys = NAILONG_KEYS
@@ -7399,19 +7408,6 @@ def main(page: ft.Page):
                 )
                 controls = [back, ft.Container(height=10),
                             ft.Row(chips, spacing=8, wrap=True, width=SHEET_INNER_W)]
-                if group == "custom":
-                    upload = ft.Container(
-                        content=ft.Row([
-                            ft.Icon(ft.icons.ADD_PHOTO_ALTERNATE, size=12,
-                                    color=UI["primary"]),
-                            ft.Container(width=4),
-                            txt("上传吉祥物图片", 10, UI["primary"]),
-                        ], spacing=0),
-                        height=30, padding=ft.padding.symmetric(horizontal=10),
-                        bgcolor=UI["primary_soft"], border_radius=9,
-                        on_click=lambda e: pick_mascot_file(), ink=True,
-                    )
-                    controls += [ft.Container(height=8), upload]
                 content = ft.Column(controls, spacing=0, width=SHEET_INNER_W)
 
         elif tab == "bubble":
@@ -7421,10 +7417,9 @@ def main(page: ft.Page):
             # 完整主题 = 配色 + 字体 + 桌宠 + 提示弹窗 + 完成弹窗，放最上面
             bundle_cards = []
             for k, b in THEME_BUNDLES.items():
-                t = THEMES.get(b["theme"], THEMES["mono"])
+                t = THEMES.get(b["theme"], THEMES["paper_ink"])
                 active = (not state.active_theme_id and not state.custom_color
                           and state.theme == b["theme"]
-                          and state.mascot == b["mascot"]
                           and state.font == b["font"])
                 bundle_cards.append(ft.Container(
                     content=ft.Column([
@@ -7599,33 +7594,10 @@ def main(page: ft.Page):
             show_toast(f"加载字体失败：{e}")
 
     def pick_mascot_file():
-        try:
-            capture["pick"] = "mascot"
-            file_picker.pick_files(allow_multiple=False,
-                                   allowed_extensions=["png", "jpg", "jpeg", "webp"])
-        except Exception as e:
-            show_toast(f"打开文件框失败：{e}")
+        show_toast("只保留爱莉希雅与奶龙，不再支持上传桌宠")
 
     def on_mascot_picked(path):
-        try:
-            src = Path(path)
-            if not src.exists():
-                return
-            CUSTOM_MASCOT_DIR.mkdir(parents=True, exist_ok=True)
-            name = f"my{int(time.time())}"
-            dst = CUSTOM_MASCOT_DIR / (name + src.suffix.lower())
-            dst.write_bytes(src.read_bytes())
-            label = src.stem[:8]
-            state.my_mascots.append({"name": name, "label": label})
-            state.mascot = name
-            if _sync_theme_for_mascot(name):
-                apply_theme()
-            state.save()
-            rebuild_all()
-            refresh_appearance()
-            show_toast(f"吉祥物已添加：{label}")
-        except Exception as e:
-            show_toast(f"上传失败：{e}")
+        return
 
     def on_file_pick(e):
         try:
@@ -7650,6 +7622,28 @@ def main(page: ft.Page):
         state.ui_size = k
         state.save()
         apply_ui_size()
+
+    def pick_btn_scale(k):
+        """按钮 / 胶囊字号档位：立即生效并重画界面与当前的设置抽屉。"""
+        if k not in BTN_SCALE_PRESETS:
+            return
+        state.btn_scale = k
+        BTN_SCALE_REF["v"] = BTN_SCALE_PRESETS[k]
+        state.save()
+        rebuild_all()
+        try:
+            sheet_body.content = build_settings_body()
+        except Exception:
+            pass
+        safe_update()
+        show_toast(f"按钮字号：{BTN_SCALE_LABELS.get(k, k)}")
+
+    def btn_scale_row():
+        return ft.Row([
+            opt_chip(name, getattr(state, "btn_scale", "m") == k,
+                     lambda e, _k=k: pick_btn_scale(_k))
+            for k, name in BTN_SCALE_LABELS.items()
+        ], spacing=6, width=SHEET_INNER_W - 20)
 
     def apply_ui_size():
         """主界面尺寸：按预设改窗口大小（跟着 DPI 走，内容自适应）。"""
@@ -7694,16 +7688,17 @@ def main(page: ft.Page):
                 pass
 
     def pick_mascot(k):
+        if k and k not in MASCOT_NAMES:
+            return
         state.mascot = k
-        _theme_changed = _sync_theme_for_mascot(k)
+        state.mascot_hidden = not bool(k)
         state.save()
-        _sync_pet_mascot(k)
-        if _theme_changed:
-            apply_theme()
+        if k:
+            _sync_pet_mascot(k)
         rebuild_all()
         refresh_appearance()
-        _tip = "，已换成奶龙黄主题" if (_theme_changed and state.theme == "honey") else ""
-        show_toast(f"吉祥物：{MASCOT_LABELS.get(k, k)}（桌宠重启后同步）{_tip}")
+        show_toast("桌面桌宠已关闭" if not k else
+                   f"吉祥物：{MASCOT_LABELS.get(k, k)}（桌宠重启后同步）")
 
     def apply_skin(key):
         skin = SKINS.get(key)
@@ -7719,7 +7714,8 @@ def main(page: ft.Page):
         state.active_theme_before_nailong = ""
         _clear_visual_overrides()
         state.save()
-        _sync_pet_mascot(state.mascot)  # 换肤也会改形象，同步给桌宠
+        if state.mascot:
+            _sync_pet_mascot(state.mascot)
         apply_theme()
         rebuild_all()
         refresh_appearance()
@@ -7728,31 +7724,22 @@ def main(page: ft.Page):
     # ---------------- 完整主题 / 自定义主题 ----------------
     def _finish_theme_change(msg):
         state.save()
-        _sync_pet_mascot(state.mascot)
+        if state.mascot:
+            _sync_pet_mascot(state.mascot)
         apply_theme()
         rebuild_all()
         refresh_appearance()
         show_toast(msg)
 
     def apply_theme_bundle(key):
-        """一键套用完整主题：配色 + 字体 + 桌宠 + 两种弹窗。"""
+        """一键套用完整主题：只改配色/字体/弹窗，不再自动改桌宠。"""
         b = THEME_BUNDLES.get(key)
         if not b:
             return
-        prev_theme, prev_color = state.theme, state.custom_color
         state.theme = b["theme"]
         state.custom_color = ""
         state.active_theme_id = ""
-        state.theme_before_nailong = None
-        state.custom_color_before_nailong = ""
-        state.active_theme_before_nailong = ""
         state.font = b.get("font", "system")
-        state.mascot = b.get("mascot", "mono_01")
-        # 一键套用黄色暖阳套的是奶龙；记住进入前的主题，之后换回爱莉/小墨能还原
-        if state.mascot in NAILONG_KEYS and prev_theme != "honey":
-            state.theme_before_nailong = prev_theme
-            state.custom_color_before_nailong = prev_color
-            state.active_theme_before_nailong = ""
         state.popup_accent = b.get("popup_accent", "")
         state.popup_title = b.get("popup_title", "")
         state.popup_bg = ""
@@ -7766,10 +7753,9 @@ def main(page: ft.Page):
         if not t:
             return
         state.active_theme_id = tid
-        state.theme = t.get("theme") or state.theme
+        state.theme = t.get("theme") if t.get("theme") in THEMES else state.theme
         state.custom_color = ""
         state.font = t.get("font") or state.font
-        state.mascot = t.get("mascot") or state.mascot
         _apply_theme_visuals(t)
         state.theme_before_nailong = None
         state.custom_color_before_nailong = ""
@@ -7806,7 +7792,7 @@ def main(page: ft.Page):
         f_bg = _tf(UI["bg"], "#FAFAFA", w=140)
         f_deep = _tf(UI["primary_deep"], "#1A1A1A", w=140)
         f_pop_accent = _tf(POPUP_CFG.get("accent") or UI["primary"], "#2B2B2B", w=140)
-        f_pop_title = _tf(POPUP_CFG.get("title") or "TASK DONE · 完成", "弹窗顶部小字")
+        f_pop_title = _tf(POPUP_CFG.get("title") or "任务完成", "弹窗顶部小字")
         f_bub_accent = _tf(BUBBLE_CFG.get("accent") or UI["primary"], "#2B2B2B", w=140)
 
         def _fill_current(e=None):
@@ -7855,8 +7841,9 @@ def main(page: ft.Page):
                 txt("按 4 步做出自己的主题", 10.5, UI["text"], ft.FontWeight.W_700),
                 ft.Container(height=5),
                 txt("① 填颜色：主色管按钮/高亮，底色管界面，深色管强调", 9, UI["text_sub"]),
-                txt("② 选桌宠：当前是「%s」，点按钮可换" %
-                    MASCOT_LABELS.get(state.mascot, state.mascot), 9, UI["text_sub"]),
+                txt("② 桌宠独立选择：当前「%s」，到吉祥物页可换" %
+                    (MASCOT_LABELS.get(state.mascot, "") if state.mascot else "不显示"),
+                    9, UI["text_sub"]),
                 txt("③ 调完成弹窗：颜色和顶部小字都会跟着主题走", 9, UI["text_sub"]),
                 txt("④ 调提示弹窗：提醒浮窗的边条与按钮颜色", 9, UI["text_sub"]),
                 ft.Container(height=4),
@@ -7886,7 +7873,7 @@ def main(page: ft.Page):
                 ft.Image(src=flet_src(src), width=38, height=38,
                          fit=ft.ImageFit.CONTAIN) if src else ft.Container(width=38, height=38),
                 ft.Container(width=8),
-                txt(MASCOT_LABELS.get(state.mascot, state.mascot), 10, UI["text_sub"]),
+                txt(MASCOT_LABELS.get(state.mascot, "") if state.mascot else "不显示桌宠", 10, UI["text_sub"]),
                 ft.Container(width=8),
                 opt_chip("去选桌宠", False, _pick_mascot),
             ], spacing=0, width=SHEET_INNER_W,
@@ -8216,8 +8203,9 @@ def main(page: ft.Page):
         return ft.Column([
             ft.Container(
                 content=ft.Row([
-                    ft.Image(src=flet_src(mascot_path(state.mascot) or mascot_path("ely_01")),
-                             width=54, height=64, fit=ft.ImageFit.CONTAIN),
+                    ft.Image(src=flet_src(mascot_path(state.mascot)),
+                             width=54, height=64, fit=ft.ImageFit.CONTAIN)
+                    if mascot_path(state.mascot) else ft.Container(width=54, height=64),
                     ft.Container(width=10),
                     ft.Column([
                         txt("欢迎来到轻记", 13, UI["text"], ft.FontWeight.W_700),
@@ -8616,6 +8604,21 @@ def main(page: ft.Page):
                        bool(state.sys_toast), toggle_sys_toast),
             ft.Container(height=8),
             label("界面"),
+            ft.Container(
+                content=ft.Column([
+                    ft.Row([
+                        txt("按钮字号", 10.5, UI["text"]),
+                        ft.Container(width=8),
+                        txt("胶囊 / 按钮上的文字大小", 8.5, UI["text_faint"]),
+                    ], spacing=0, width=SHEET_INNER_W - 30),
+                    ft.Container(height=6),
+                    btn_scale_row(),
+                ], spacing=0),
+                width=SHEET_INNER_W,
+                padding=ft.padding.symmetric(horizontal=10, vertical=8),
+                bgcolor="#F8FBF9", border_radius=10,
+            ),
+            ft.Container(height=4),
             switch_row("竖屏贴边模式", "像 QQ 贴左边，鼠标移到左边缘唤出（横屏不受影响）",
                        bool(getattr(state, "portrait", False)), _toggle_portrait),
             ft.Container(height=4),
@@ -8858,10 +8861,16 @@ def main(page: ft.Page):
         ], width=BODY_W, height=BODY_H)
 
     def static_pet_icon():
-        """右下角静态吉祥物：圆形头像徽章，Stack 顶层一次性构建，不可拖动。"""
-        _src = mascot_path(state.mascot) or mascot_path("ely_01")
+        """右下角静态吉祥物：圆形头像徽章，Stack 顶层一次性构建，不可拖动。
+
+        注意：无桌宠/无素材时必须返回 0 尺寸且 ignore_interactions=True 的空壳。
+        否则这个控件会铺满整个 Stack 并盖在最上层，吞掉导航、圆钮、面板的全部点击。
+        """
+        if not state.mascot or state.mascot_hidden:
+            return ft.Container(width=0, height=0, ignore_interactions=True)
+        _src = mascot_path(state.mascot)
         if not _src:
-            return ft.Container()
+            return ft.Container(width=0, height=0, ignore_interactions=True)
         _size = 72
         return ft.Container(
             content=ft.Image(src=str(_src), width=_size - 8, height=_size - 8,
@@ -9308,10 +9317,6 @@ def main(page: ft.Page):
             _auto_restore("启动恢复")
         else:
             show_toast("轻记启动时不会断网；上次遗留的断网状态可在专注页恢复")
-
-    # 黑白主题小墨迁移后，把新形象同步给独立桌宠进程
-    if getattr(state, "_mono_migrated_now", False):
-        _sync_pet_mascot(state.mascot)
 
     page.run_task(_first_run)
     page.run_task(_auto_launch_pet)

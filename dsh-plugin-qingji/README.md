@@ -1,4 +1,4 @@
-# dsh-plugin-qingji v1.1.0
+# dsh-plugin-qingji v1.2.0
 
 让 DeepSeek Harness（DSH）里的 Agent 直接读写「轻记」桌面应用的数据：**待办 / 习惯 / 约束 / 比赛 / 纪念日、课表、专注记录、标签、主题设置**。纯数据互通，不改轻记本体、不重新打包轻记。
 
@@ -76,7 +76,7 @@
 - “把‘写周报’标记完成” → 先 `qingji_get_item(query=写周报)` 拿 id，再 `qingji_complete_item`
 - “今天背单词打卡” → `qingji_complete_item(id=…, done=true)`，习惯只打卡今天，不会永久完成
 - “周一上午 8:30 到 10:00 加一节高数，王老师，A101” → `qingji_add_course`
-- “把轻记主题换成薄荷绿” → `qingji_update_settings(settings={theme: mint})`
+- “把轻记主题换成宣纸清单” → `qingji_update_settings(settings={theme: paper_ink})`
 - “换成我的主题并改完成弹窗文案” → 先 `qingji_get_settings` 取 `myThemes` 里的 id，再 `qingji_update_settings(settings={active_theme_id: …, popup_title: …})`
 
 ## 注意事项

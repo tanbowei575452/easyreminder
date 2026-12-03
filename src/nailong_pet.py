@@ -69,19 +69,17 @@ KEY = (255, 0, 255)
 S = 2  # 超采样倍数
 W, H = 200, 240  # 基准尺寸（增大到合适大小）
 
-# 三套内置桌宠方案：小墨（默认黑白）/ 爱莉希雅 / 奶龙
-MONO_KEYS = ["mono_01", "mono_02", "mono_03", "mono_04", "mono_05"]
+# 只保留爱莉希雅与奶龙两套桌宠
 NAILONG_KEYS = ["normal", "happy", "heart", "box", "sleep", "run",
                 "pat", "sad", "angry", "cry"]
-MASCOTS = MONO_KEYS + [
+ELYSIAN_KEYS = [
     "ely_01", "ely_02", "ely_03", "ely_04", "ely_05", "ely_06",
     "ely_07", "ely_08", "ely_09", "ely_10", "ely_11", "ely_12",
     "ely_13", "ely_14", "ely_15", "ely_16", "ely_17",
-] + NAILONG_KEYS
+]
+MASCOTS = ELYSIAN_KEYS + NAILONG_KEYS
 
 LABELS = {
-    "mono_01": "小墨·发呆", "mono_02": "小墨·眨眼", "mono_03": "小墨·开心",
-    "mono_04": "小墨·比心", "mono_05": "小墨·打盹",
     "normal": "平常", "happy": "开心", "heart": "比心", "box": "探头",
     "sleep": "打盹", "run": "冲冲", "pat": "拍拍", "sad": "委屈",
     "angry": "生气", "cry": "哭哭",
@@ -101,15 +99,6 @@ ELY_FLASH_MAP = {
     "sleep": "ely_15", "yawn": "ely_15", "spin": "ely_17",
     "jump": "ely_17", "sad": "ely_16", "angry": "ely_13",
     "cry": "ely_16",
-}
-
-# 小墨方案：反馈表情映射到自己的 5 款黑白表情
-MONO_FLASH_MAP = {
-    "heart": "mono_04", "love": "mono_04", "pat": "mono_03",
-    "happy": "mono_03", "surprise": "mono_02", "normal": "mono_01",
-    "sleep": "mono_05", "yawn": "mono_05", "spin": "mono_03",
-    "jump": "mono_03", "sad": "mono_01", "angry": "mono_01",
-    "cry": "mono_01",
 }
 
 # 气泡台词库
@@ -329,20 +318,8 @@ def _load_gif_frames(name, gif_path):
 def _open_mascot(name):
     """按表情名取素材；找不到就退回 normal，再找不到返回 None。
 
-    支持 PNG 静态图（小墨/奶龙）和 GIF 动图（爱莉希雅，逐帧播放）。
+    支持 PNG 静态图（奶龙）和 GIF 动图（爱莉希雅，逐帧播放）。
     """
-    # 默认黑白小墨：assets/mascot/mono/mono_XX.png
-    if name in MONO_KEYS:
-        p = ASSETS / "mono" / f"{name}.png"
-        if p.exists():
-            key = str(p)
-            if key not in _IMG_CACHE:
-                try:
-                    _IMG_CACHE[key] = Image.open(p).convert("RGBA")
-                except Exception:
-                    pass
-            if key in _IMG_CACHE:
-                return _IMG_CACHE[key]
     # 先查爱莉希雅 GIF
     if name in ELYSIAN_FILE_MAP:
         gif_path = _elysian_gif_path(name)
@@ -367,9 +344,9 @@ def _open_mascot(name):
                 pass
         if key in _IMG_CACHE:
             return _IMG_CACHE[key]
-    # 兜底：未知形象统一回到默认黑白小墨
-    if name != "mono_01":
-        return _open_mascot("mono_01")
+    # 兜底：未知形象统一回到爱莉希雅挥手
+    if name != "ely_01":
+        return _open_mascot("ely_01")
     return None
 
 
@@ -467,29 +444,37 @@ def load_state():
 # 主程序外部改形象时写 mascot_from_main 时间戳；桌宠保存前据此热更新，
 # 避免常驻时定时器用内存里的旧 mascot 覆盖主程序刚写的新形象。
 _last_external_mascot_at = 0
+_last_external_settings_at = 0
 
 
 def _adopt_external_mascot(st):
-    global _last_external_mascot_at
+    """把主程序写入的形象同步进内存。
+
+    关键：这里绝不能更新 _last_external_mascot_at（旧实现在这里"消费"了
+    stamp，但没重绘界面）——消费必须只在 gif_tick 里做，那里会同步
+    mascot_name 并 redraw。否则换主题后 stamp 被吃掉、桌宠视觉却不切换。
+    """
     try:
         disk = json.loads(state_path().read_text(encoding="utf-8"))
     except Exception:
         return
     stamp = int(disk.get("mascot_from_main", 0) or 0)
-    if stamp > _last_external_mascot_at:
-        new_m = disk.get("mascot")
-        if new_m and new_m != st.get("mascot"):
-            st["mascot"] = new_m
-        _last_external_mascot_at = stamp
+    new_m = disk.get("mascot")
+    if new_m and new_m != st.get("mascot"):
+        st["mascot"] = new_m
+    # 写回磁盘上最新的 stamp，绝不能写回内存里已消费的旧值，否则会把
+    # 主程序刚写入的变更抹掉，导致后续切换全部失效。
+    if stamp:
+        st["mascot_from_main"] = stamp
+    # 同理保留设置 stamp，避免 save_state 把它抹掉后重复应用设置。
+    sstamp = int(disk.get("settings_from_main", 0) or 0)
+    if sstamp:
+        st["settings_from_main"] = sstamp
 
 
 def save_state(st):
     try:
         _adopt_external_mascot(st)
-        # 必须把外部时间戳写回去：否则第一次保存就把它抹掉，
-        # 下次 gif_tick 又读不到变更，主程序后续再换形象就失效。
-        if _last_external_mascot_at:
-            st["mascot_from_main"] = _last_external_mascot_at
         state_path().parent.mkdir(parents=True, exist_ok=True)
         state_path().write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
     except Exception:
@@ -497,7 +482,7 @@ def save_state(st):
 
 # 状态默认值
 PET_DEFAULTS = {
-    "mascot": "mono_01",
+    "mascot": "ely_01",
     "topmost": True,
     "x": None,
     "y": None,
@@ -687,10 +672,10 @@ def main():
     for _k, _v in PET_DEFAULTS.items():
         st.setdefault(_k, _v)
     
-    mascot_name = st.get("mascot", "mono_01")
-    # 三套内置方案；只有完全未知的形象才回落到默认黑白小墨
+    mascot_name = st.get("mascot", "ely_01")
+    # 只保留爱莉希雅与奶龙；旧小墨形象回落到爱莉希雅挥手
     if mascot_name not in MASCOTS:
-        mascot_name = "mono_01"
+        mascot_name = "ely_01"
         st["mascot"] = mascot_name
         save_state(st)
     
@@ -941,8 +926,6 @@ def main():
     def _mapped_face_key(key):
         """把通用表情 key 映射到当前方案自己的形象，
         避免眨眼/靠近/待机小动作等临时切回别的桌宠。"""
-        if mascot_name in MONO_KEYS and key in MONO_FLASH_MAP:
-            return MONO_FLASH_MAP[key]
         if mascot_name in ELYSIAN_FILE_MAP and key in ELY_FLASH_MAP:
             return ELY_FLASH_MAP[key]
         return key
@@ -1354,28 +1337,19 @@ def main():
         _ai_chat_win[0] = win
 
     def build_rows():
+        # 右键只留桌宠关键功能；透明度/缩放/置顶/待机/提醒等设置项
+        # 已移到主界面「设置 → 桌面桌宠」，这里不再堆一大串设置。
+        lv = max(1, min(len(LOVE_LEVELS), int(st.get("level", 1) or 1)))
         rows = [
-            ("item", f"好感度: {st.get('love', 0)} ♥", None),
-            ("item", f"等级: {st.get('level', 1)} - {LOVE_LEVELS[st.get('level', 1)-1]['name']}", None),
+            ("item", f"好感 {st.get('love', 0)} ♥ · Lv.{lv} {LOVE_LEVELS[lv-1]['name']}", None),
             ("sep", "", None),
             ("item", "今日待办", show_card),
             ("item", "打开主界面", open_main),
             ("sep", "", None),
-            ("item", "显示桌宠" if st.get("hidden") else "隐藏桌宠", toggle_hidden),
-            ("item", "关闭鼠标穿透" if st.get("clickthrough") else "鼠标穿透：开", toggle_click),
-            ("item", f"透明度 {int(st.get('alpha', 100))}%", alpha_dialog),
-            ("sep", "", None),
-            ("item", "放大 ＋", lambda: zoom_by(10)),
-            ("item", "缩小 －", lambda: zoom_by(-10)),
-            ("item", "重置位置", reset_pos),
-            ("sep", "", None),
             ("item", "投喂零食", feed_pet),
             ("item", "换表情", cycle),
             ("sep", "", None),
-            ("item", "置顶开关", toggle_top),
-            ("item", "待机动作：关" if not st.get("idle_motion", True) else "待机动作：开", toggle_idle_motion),
-            ("item", "提醒功能：关" if not st.get("reminder_enabled", True) else "提醒功能：开", toggle_reminder),
-            ("sep", "", None),
+            ("item", "显示桌宠" if st.get("hidden") else "隐藏桌宠", toggle_hidden),
             ("danger", "退出桌宠", quit_app),
         ]
         return rows
@@ -1751,7 +1725,8 @@ def main():
 
     # 爱莉希雅 GIF 动画循环：推进帧号并立即重绘（不淡入，避免动画卡顿）
     def gif_tick():
-        nonlocal mascot_name
+        nonlocal mascot_name, scale, topmost
+        global _last_external_mascot_at, _last_external_settings_at
         try:
             # 热更新主程序在外观页改的形象（无需重启桌宠）
             try:
@@ -1765,6 +1740,43 @@ def main():
                         face["key"] = None
                         redraw(fade=False)
                     _last_external_mascot_at = stamp
+
+                # 热更新主界面「设置 → 桌面桌宠」迁来的设置项
+                sstamp = int(disk.get("settings_from_main", 0) or 0)
+                if sstamp > _last_external_settings_at:
+                    _last_external_settings_at = sstamp
+                    # 置顶
+                    if "topmost" in disk:
+                        topmost = bool(disk.get("topmost", True))
+                        st["topmost"] = topmost
+                        root.attributes("-topmost", topmost)
+                    # 鼠标穿透
+                    if "clickthrough" in disk:
+                        ct = bool(disk.get("clickthrough", False))
+                        st["clickthrough"] = ct
+                        set_clickthrough(root, ct)
+                    # 透明度
+                    if "alpha" in disk:
+                        av = max(30, min(100, int(disk.get("alpha", 100) or 100)))
+                        st["alpha"] = av
+                        set_alpha(root, av)
+                    # 大小
+                    if "scale" in disk:
+                        sv = max(60, min(160, int(disk.get("scale", 100) or 100)))
+                        if sv != scale:
+                            scale = sv
+                            st["scale"] = sv
+                            root.geometry(f"{cw()}x{ch()}")
+                    # 待机动作 / 提醒
+                    for _k in ("idle_motion", "reminder_enabled"):
+                        if _k in disk:
+                            st[_k] = bool(disk.get(_k, True))
+                    # 归位
+                    if disk.get("reset_pos_token"):
+                        nx, ny = clamp_to_screens(
+                            sw - cw() - 40, sh - ch() - 90, cw(), ch())
+                        elastic_to(nx, ny)
+                    save_state(st)
             except Exception:
                 pass
             shown_now = face["key"] if (face["key"] and time.time() < face["until"]) else mascot_name
@@ -1776,10 +1788,11 @@ def main():
                     delay = int(frames[_GIF_STATE["idx"]][1])
                     root.after(max(40, delay), gif_tick)
                     return
-            # 非 GIF 形象：低频检查，等用户切到爱莉希雅再启动动画
-            root.after(600, gif_tick)
+            # 非 GIF 形象：高频检查主程序换主题/换形象（80ms 内生效），
+            # 同时等用户切到爱莉希雅再启动动画。
+            root.after(80, gif_tick)
         except Exception:
-            root.after(600, gif_tick)
+            root.after(80, gif_tick)
 
     # 启动定时器
     root.after(180, hotkey_tick)

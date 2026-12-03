@@ -61,7 +61,7 @@ def normalize_course(raw):
         "teacher": str(raw.get("teacher") or "")[:30],
         "place": str(raw.get("place") or "")[:30],
         "weeks": str(raw.get("weeks") or "")[:30],
-        "color": str(raw.get("color") or "")[:16],
+        "color": str(raw.get("color") or "#34B892")[:16],
     }
 
 

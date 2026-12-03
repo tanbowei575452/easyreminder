@@ -20,7 +20,7 @@ from pathlib import Path
 APP = "轻记"
 EXE = "轻记.exe"
 REG_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\QingJi"
-PRODUCT_VERSION = "3.0.0"
+PRODUCT_VERSION = "3.8.0"
 
 
 def payload_path():

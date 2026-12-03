@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-qingji",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "让 DeepSeek Harness 的 Agent 直接读写「轻记」桌面应用的数据：待办/习惯/约束/比赛/纪念日、课表、专注记录、标签、主题设置。纯数据互通，不改轻记本体。",
   "type": "module",
   "main": "lib/index.js",

@@ -58,3 +58,24 @@ src/main_backup_*.py
 
 # ---------- Node 依赖（DSH 插件用，不入库）----------
 node_modules/
+
+# ---------- 提交包 / 成品副本目录（200MB+，不进源码库）----------
+/qingji-demo-submit/
+
+# ---------- 可执行文件（体积大，走 GitHub Release，不进源码库）----------
+*.exe
+*.msi
+
+# ---------- 工具残留的临时计数文件（6 字节随机名，可删）----------
+/381MIqPVtzebW7TKibL9
+/82eN8pAOcyPGgmJNMiYG
+/85gU4oTdIC3BDZe8N31i
+/H2V6S6hp0B8qXeJ85pak
+/JzuM2n1lFNLjzjHv5hIR
+/KRdia44yLhFTKBUUoDwF
+/RvJFYyvKoaVVebdsXabj
+/a26hydzU0IqPVzK53bKf
+/cCRowD4iC2BQa4WlTSPF
+/knKRDoEeHNjXsRymsyGG
+/muHcvecDsHWg6GsqCVNj
+/qM59ZpXZIEVayyF40WTH
